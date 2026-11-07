@@ -248,6 +248,16 @@ describe('mergeProblems', () => {
     expect(mergeProblems([t1, t2])).toEqual([t1, t2]);
   });
 
+  it('a linter line does not reach a thread through a Claude problem that merged into it', () => {
+    const thread = line('t', 'loans/repay.go', 43, { sources: ['CodeRabbit'], threadId: 'PRRT_1' });
+    const claude = line('c', 'loans/repay.go', 45, { sources: ['Claude'] });
+    const a = line('a', 'loans/repay.go', 47);
+    expect(mergeProblems([thread, claude, a])).toEqual([
+      { ...thread, sources: ['CodeRabbit', 'Claude'] },
+      a,
+    ]);
+  });
+
   it('does not merge a Claude problem 3 lines from a linter annotation', () => {
     const claude = line('c', 'loans/repay.go', 45, { sources: ['Claude'] });
     const a = line('a', 'loans/repay.go', 48);

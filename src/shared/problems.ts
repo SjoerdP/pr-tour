@@ -91,17 +91,12 @@ function rank(p: Problem): number {
  * title, text and place; it takes the worst level and every source. Two problems from
  * neither never merge (two linter lines are two findings), and two threads or two Claude
  * problems stay two: each shows as itself. Claude problems fold into a thread first, then
- * the rest fold into the nearest thread or Claude problem (a thread on a tie).
+ * the rest fold into the nearest thread or Claude problem that did not merge (a thread on a
+ * tie), so a problem never joins one more than 2 lines away.
  */
 export function mergeProblems(problems: Problem[]): Problem[] {
-  /** Where an absorbed problem went: the problem it merged into, possibly absorbed too. */
-  const into = new Map<Problem, Problem>();
+  const absorbed = new Set<Problem>();
   const merged = new Map<Problem, Problem>();
-  const root = (p: Problem): Problem => {
-    let r = p;
-    for (let next = into.get(r); next; next = into.get(r)) r = next;
-    return r;
-  };
   const lines = problems.filter((p) => p.at.kind === 'line');
   const nearest = (p: Problem, targets: Problem[]): Problem | undefined => {
     if (p.at.kind !== 'line') return undefined;
@@ -120,14 +115,13 @@ export function mergeProblems(problems: Problem[]): Problem[] {
     return best;
   };
   const fold = (p: Problem, target: Problem) => {
-    const r = root(target);
-    const now = merged.get(r) ?? r;
-    merged.set(r, {
+    const now = merged.get(target) ?? target;
+    merged.set(target, {
       ...now,
       level: worse(now.level, p.level),
       sources: [...new Set([...now.sources, ...p.sources])],
     });
-    into.set(p, target);
+    absorbed.add(p);
   };
   const threads = lines.filter((p) => rank(p) === 0);
   const claude = lines.filter((p) => rank(p) === 1);
@@ -136,10 +130,10 @@ export function mergeProblems(problems: Problem[]): Problem[] {
     if (t) fold(p, t);
   }
   for (const p of lines.filter((q) => rank(q) === 2)) {
-    const t = nearest(p, [...threads, ...claude]);
+    const t = nearest(p, [...threads, ...claude.filter((c) => !absorbed.has(c))]);
     if (t) fold(p, t);
   }
-  return problems.filter((p) => !into.has(p)).map((p) => merged.get(p) ?? p);
+  return problems.filter((p) => !absorbed.has(p)).map((p) => merged.get(p) ?? p);
 }
 
 /** Worst level first, then PR-wide problems, then tour order (unplaced last), then line. */
