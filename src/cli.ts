@@ -12,6 +12,7 @@ import { coverage } from './server/analysis/merge.js';
 import { runCheck, runFunctions } from './server/analysis/runner.js';
 import { createApp } from './server/app.js';
 import { ReplaceNeedsConfirmError, TourBuilder, TourBuildError } from './server/build.js';
+import { ClaudeChecker } from './server/claude-check.js';
 import { CommandError, realRunner } from './server/exec.js';
 import { GitHub, InvalidRepoError, PrNotFoundError } from './server/github.js';
 import { Jobs } from './server/jobs.js';
@@ -283,9 +284,10 @@ function wire(home: string) {
     home,
     checker: { functions: runFunctions, check: runCheck },
   });
+  const checker = new ClaudeChecker({ run: realRunner, repos, store, home });
   const review = new ReviewGitHub(realRunner);
   const problems = new ProblemsGitHub(realRunner);
-  return { repos, github, store, builder, review, problems, jobs: new Jobs() };
+  return { repos, github, store, builder, checker, review, problems, jobs: new Jobs() };
 }
 
 /** Print `url`, and open it in the browser unless `PR_TOUR_NO_OPEN` says not to. */

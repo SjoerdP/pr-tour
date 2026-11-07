@@ -45,7 +45,15 @@ function ci(key: string, level: Problem['level'], at: Problem['at'], title = key
 }
 
 function answer(overrides: Partial<ProblemsResponse> = {}): ProblemsResponse {
-  return { problems: [], marks: {}, pending: false, outdated: false, error: null, ...overrides };
+  return {
+    problems: [],
+    marks: {},
+    pending: false,
+    outdated: false,
+    error: null,
+    claude: { enabled: false, state: 'not-run' },
+    ...overrides,
+  };
 }
 
 beforeEach(() => {

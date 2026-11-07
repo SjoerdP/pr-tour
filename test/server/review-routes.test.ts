@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createApp } from '../../src/server/app.js';
-import { finishTour, type TourBuilder } from '../../src/server/build.js';
+import { finishTour, TourBuildError, type TourBuilder } from '../../src/server/build.js';
+import type { ClaudeChecker } from '../../src/server/claude-check.js';
 import { parseDiff } from '../../src/server/diff.js';
 import { CommandError } from '../../src/server/exec.js';
 import type { GitHub } from '../../src/server/github.js';
@@ -12,7 +13,8 @@ import type { RepoManager } from '../../src/server/repo.js';
 import type { CheckRunNode, ProblemsGitHub } from '../../src/server/problems-github.js';
 import { ReviewSubmitError, type ReviewGitHub } from '../../src/server/review-github.js';
 import { Store } from '../../src/server/store.js';
-import type { PrSummary, ProblemsResponse } from '../../src/shared/api.js';
+import type { Job, PrSummary, ProblemsResponse } from '../../src/shared/api.js';
+import { CLAUDE_SOURCE, type Problem } from '../../src/shared/problems.js';
 import type { CiStatus, Draft, ReviewResponse, ReviewThread } from '../../src/shared/review.js';
 import type { Tour } from '../../src/shared/tour.js';
 
@@ -85,6 +87,7 @@ type Fakes = {
     setResolved: Mock<ReviewGitHub['setResolved']>;
   };
   problems: { checkRuns: Mock<ProblemsGitHub['checkRuns']> };
+  checker: { run: Mock<ClaudeChecker['run']> };
   store: Store;
   jobs: Jobs;
 };
@@ -126,6 +129,7 @@ beforeEach(() => {
         .fn<ProblemsGitHub['checkRuns']>()
         .mockResolvedValue({ runs: [], pending: false }),
     },
+    checker: { run: vi.fn<ClaudeChecker['run']>().mockReturnValue(new Promise(() => {})) },
     store: new Store(':memory:'),
     jobs: new Jobs(),
   };
@@ -870,6 +874,7 @@ describe('GET /problems', () => {
       pending: false,
       outdated: true,
       error: null,
+      claude: { enabled: false, state: 'not-run' },
     });
   });
 
@@ -902,6 +907,7 @@ describe('GET /problems', () => {
       pending: false,
       outdated: false,
       error: 'Could not read CI results from GitHub: Something went wrong',
+      claude: { enabled: false, state: 'not-run' },
     });
 
     // The failure is not cached: the next read tries again.
@@ -1001,6 +1007,157 @@ describe('GET /problems', () => {
 
     expect(res.status).toBe(404);
     expect(fakes.problems.checkRuns).not.toHaveBeenCalled();
+  });
+});
+
+const CLAUDE_PROBLEM: Problem = {
+  key: 'claude|greet.js|0123456789abcdef|The name can be empty',
+  level: 'bug',
+  title: 'The name can be empty',
+  why: 'An empty name greets nobody.',
+  sources: [CLAUDE_SOURCE],
+  at: { kind: 'line', file: 'greet.js', side: 'new', line: 2 },
+};
+
+describe('Claude check on /problems', () => {
+  beforeEach(() => {
+    fakes.github.pr.mockResolvedValue(prSummary(HEAD));
+  });
+
+  it('POST problems/claude starts one check job', async () => {
+    fakes.store.saveTour(greetTour());
+
+    const first = await api('/problems/claude', { method: 'POST' });
+    const second = await api('/problems/claude', { method: 'POST' });
+
+    expect(first.status).toBe(202);
+    const { job } = await json<{ job: Job }>(first);
+    expect(job.state).toBe('running');
+    expect(second.status).toBe(202);
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
+    expect(fakes.checker.run).toHaveBeenCalledWith(
+      'acme/greet',
+      7,
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(fakes.jobs.get('acme/greet#7:check')?.state).toBe('running');
+  });
+
+  it('POST problems/claude without a tour is 404', async () => {
+    const res = await api('/problems/claude', { method: 'POST' });
+
+    expect(res.status).toBe(404);
+    expect(fakes.checker.run).not.toHaveBeenCalled();
+    expect(fakes.jobs.get('acme/greet#7:check')).toBeNull();
+  });
+
+  it('a check that throws is a failed job with a short message', async () => {
+    captureErrorLog();
+    fakes.store.saveTour(greetTour());
+    fakes.checker.run.mockRejectedValue(new TourBuildError('No tour', 'details'));
+
+    await api('/problems/claude', { method: 'POST' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const job = fakes.jobs.get('acme/greet#7:check');
+    expect(job?.state).toBe('failed');
+    expect(job?.error).toBe('No tour');
+  });
+
+  it('GET problems includes Claude problems and the check state', async () => {
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+    fakes.problems.checkRuns.mockResolvedValue({ runs: [LINT_RUN], pending: false });
+
+    // Not run.
+    fakes.store.saveTour(greetTour());
+    const notRun = await json<ProblemsResponse>(await api('/problems'));
+    expect(notRun.claude).toEqual({ enabled: true, state: 'not-run' });
+    expect(notRun.problems.map((p) => p.sources)).toEqual([['lint']]);
+
+    // Done: the stored problems come after the CI ones.
+    fakes.store.saveTour({
+      ...greetTour(),
+      claudeCheck: {
+        ranAt: '2026-11-08T10:00:00.000Z',
+        ms: 61_000,
+        problems: [CLAUDE_PROBLEM],
+        dropped: 2,
+      },
+    });
+    const done = await json<ProblemsResponse>(await api('/problems'));
+    expect(done.claude).toEqual({
+      enabled: true,
+      state: 'done',
+      ranAt: '2026-11-08T10:00:00.000Z',
+      ms: 61_000,
+      found: 1,
+      dropped: 2,
+    });
+    expect(done.problems.map((p) => p.sources)).toEqual([['lint'], [CLAUDE_SOURCE]]);
+    expect(done.problems[1]).toEqual(CLAUDE_PROBLEM);
+
+    // Running: the job's state wins over the stored result.
+    await api('/problems/claude', { method: 'POST' });
+    const running = await json<ProblemsResponse>(await api('/problems'));
+    expect(running.claude.state).toBe('running');
+    expect(running.claude.enabled).toBe(true);
+    expect(typeof running.claude.startedAt).toBe('string');
+
+    // Failed.
+    fakes.store.close();
+    fakes.store = new Store(':memory:');
+    fakes.jobs = new Jobs();
+    app = createApp({ ...fakes, port: PORT });
+    fakes.store.saveTour({
+      ...greetTour(),
+      claudeCheck: {
+        ranAt: '2026-11-08T10:00:00.000Z',
+        ms: 900_000,
+        problems: [],
+        dropped: 0,
+        error: 'Claude took longer than 15 minutes',
+      },
+    });
+    const failed = await json<ProblemsResponse>(await api('/problems'));
+    expect(failed.claude).toEqual({
+      enabled: false,
+      state: 'failed',
+      ranAt: '2026-11-08T10:00:00.000Z',
+      ms: 900_000,
+      found: 0,
+      dropped: 0,
+      error: 'Claude took longer than 15 minutes',
+    });
+  });
+
+  it('GET problems says the check is off for the repo', async () => {
+    fakes.store.saveTour(greetTour());
+
+    const off = await json<ProblemsResponse>(await api('/problems'));
+    expect(off.claude).toEqual({ enabled: false, state: 'not-run' });
+
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+    const on = await json<ProblemsResponse>(await api('/problems'));
+    expect(on.claude.enabled).toBe(true);
+  });
+
+  it('Claude problems still show when CI cannot be read', async () => {
+    captureErrorLog();
+    fakes.problems.checkRuns.mockRejectedValue(new GraphqlError('Something went wrong'));
+    fakes.store.saveTour({
+      ...greetTour(),
+      claudeCheck: {
+        ranAt: '2026-11-08T10:00:00.000Z',
+        ms: 1,
+        problems: [CLAUDE_PROBLEM],
+        dropped: 0,
+      },
+    });
+
+    const body = await json<ProblemsResponse>(await api('/problems'));
+    expect(body.error).toContain('Could not read CI results');
+    expect(body.problems).toEqual([CLAUDE_PROBLEM]);
   });
 });
 

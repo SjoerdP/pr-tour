@@ -4,7 +4,7 @@
 
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import type { ProblemsResponse } from '../shared/api.js';
+import type { ClaudeCheckStatus, Job, ProblemsResponse } from '../shared/api.js';
 import type { Problem } from '../shared/problems.js';
 import {
   commentTarget,
@@ -38,6 +38,10 @@ export type ReviewRouteDeps = {
   readTour: (repo: string, pr: number) => Tour | null;
   /** The stored tour; throws a 404 `HttpError` without one. */
   requireTour: (repo: string, pr: number) => Tour;
+  /** Start Claude's check of `repo#pr` (`key`), unless one is running. */
+  startCheck: (repo: string, pr: number, key: string) => void;
+  /** The PR's latest Claude check job (`key` is `repo#pr`), or null. */
+  checkJob: (key: string) => Job | null;
 };
 
 const OWN_PR = "You can't approve or request changes on your own PR.";
@@ -84,11 +88,30 @@ function reason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** The state of Claude's check: the running job, else the result stored on the tour. */
+function claudeStatus(enabled: boolean, tour: Tour, job: Job | null): ClaudeCheckStatus {
+  if (job?.state === 'running') {
+    return { enabled, state: 'running', ...(job.startedAt ? { startedAt: job.startedAt } : {}) };
+  }
+  const check = tour.claudeCheck;
+  if (!check) return { enabled, state: 'not-run' };
+  return {
+    enabled,
+    state: check.error === undefined ? 'done' : 'failed',
+    ranAt: check.ranAt,
+    ms: check.ms,
+    found: check.problems.length,
+    dropped: check.dropped,
+    ...(check.error === undefined ? {} : { error: check.error }),
+  };
+}
+
 const PR = '/api/pr/:owner/:name/:pr';
 
 /** Mount the review routes under `/api/pr/:owner/:name/:pr`. */
 export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
-  const { review, problems, github, store, repos, readTour, requireTour } = deps;
+  const { review, problems, github, store, repos, readTour, requireTour, startCheck, checkJob } =
+    deps;
   /**
    * PRs (`repo#pr` keys) with a review being sent. A second submit (a double click) would
    * send the same drafts again, and a review on GitHub cannot be taken back.
@@ -274,13 +297,22 @@ export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
       isOutdated(repo, pr, tour),
     ]);
     const body: ProblemsResponse = {
-      problems: ci.problems,
+      // Claude's come from the stored tour on every read; only CI's are cached.
+      problems: [...ci.problems, ...(tour.claudeCheck?.problems ?? [])],
       marks: store.problemMarks(repo, pr),
       pending: ci.pending,
       outdated,
       error: ci.error,
+      claude: claudeStatus(store.repoSettings(repo).claudeCheck, tour, checkJob(key)),
     };
     return c.json(body);
+  });
+
+  app.post(`${PR}/problems/claude`, (c) => {
+    const { repo, pr, key } = prParams(c);
+    requireTour(repo, pr);
+    startCheck(repo, pr, key);
+    return c.json({ job: checkJob(key) }, 202);
   });
 
   app.post(`${PR}/problems/marks`, async (c) => {

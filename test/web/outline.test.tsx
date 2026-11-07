@@ -375,6 +375,7 @@ describe('problem pins', () => {
       pending: false,
       outdated: false,
       error: null,
+      claude: { enabled: false, state: 'not-run' },
     });
     await open(tour);
     fireEvent.keyDown(window, { key: ']' });

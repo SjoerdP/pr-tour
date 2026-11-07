@@ -80,8 +80,32 @@ export type RepoSettings = {
 /** What the user said about a possible problem: it is real, or it is not. */
 export type ProblemMark = 'real' | 'not';
 
-/** Possible problems from CI for the tour's head commit, and the user's marks on them. */
+/**
+ * Claude's check of a tour. `state` is `running` while a check job runs; otherwise it comes
+ * from the result stored on the tour: `failed` when it has an error, `not-run` without one.
+ */
+export type ClaudeCheckStatus = {
+  /** The repo's switch: a finished build also starts the check. */
+  enabled: boolean;
+  state: 'not-run' | 'running' | 'done' | 'failed';
+  /** When the running check started (ISO time). */
+  startedAt?: string;
+  /** From the stored result: when it ran (ISO time) and how long it took. */
+  ranAt?: string;
+  ms?: number;
+  /** How many problems Claude found and how many were dropped as not in this PR. */
+  found?: number;
+  dropped?: number;
+  /** Why the stored check failed. */
+  error?: string;
+};
+
+/**
+ * Possible problems for the tour's head commit, from CI and from Claude's stored check, and
+ * the user's marks on them.
+ */
 export type ProblemsResponse = {
+  /** CI's problems, then Claude's. */
   problems: Problem[];
   /** `key → mark` of every marked problem. */
   marks: Record<string, ProblemMark>;
@@ -91,4 +115,6 @@ export type ProblemsResponse = {
   outdated: boolean;
   /** Why CI could not be read, or null. */
   error: string | null;
+  /** Claude's check: the repo's switch and the state of the check. */
+  claude: ClaudeCheckStatus;
 };

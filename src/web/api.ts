@@ -183,9 +183,14 @@ export function setResolved(
   );
 }
 
-/** Possible problems from CI for the tour's head commit, with the user's marks. */
+/** Possible problems from CI and Claude's check for the tour's head commit, with the user's marks. */
 export function getProblems(repo: string, pr: number): Promise<ProblemsResponse> {
   return request(`${prPath(repo, pr)}/problems`);
+}
+
+/** Starts Claude's check of the PR's stored tour; a check that is running is not started again. */
+export async function startClaudeCheck(repo: string, pr: number): Promise<void> {
+  await request(`${prPath(repo, pr)}/problems/claude`, { method: 'POST' });
 }
 
 /** Marks a possible problem as real or not (kept locally); `null` removes the mark. */

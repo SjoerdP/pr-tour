@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createApp, type AppDeps } from '../../src/server/app.js';
 import { TourBuildError, finishTour, type TourBuilder } from '../../src/server/build.js';
+import type { ClaudeChecker } from '../../src/server/claude-check.js';
 import { parseDiff } from '../../src/server/diff.js';
 import { CommandError } from '../../src/server/exec.js';
 import {
@@ -103,6 +104,7 @@ type Fakes = {
     setResolved: Mock<ReviewGitHub['setResolved']>;
   };
   problems: { checkRuns: Mock<ProblemsGitHub['checkRuns']> };
+  checker: { run: Mock<ClaudeChecker['run']> };
   store: Store;
   jobs: Jobs;
 };
@@ -131,6 +133,7 @@ beforeEach(() => {
       setResolved: vi.fn<ReviewGitHub['setResolved']>(),
     },
     problems: { checkRuns: vi.fn<ProblemsGitHub['checkRuns']>() },
+    checker: { run: vi.fn<ClaudeChecker['run']>().mockReturnValue(new Promise(() => {})) },
     store: new Store(':memory:'),
     jobs: new Jobs(),
   };
@@ -608,6 +611,55 @@ describe('POST /api/pr/:owner/:name/:pr/tour', () => {
       log: ['Fetching acme/greet#7'],
     });
     expect(typeof body.job?.startedAt).toBe('string');
+  });
+
+  it('a finished build starts the check when the repo switch is on', async () => {
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+
+    expect(fakes.jobs.get('acme/greet#7')?.state).toBe('done');
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
+    expect(fakes.checker.run).toHaveBeenCalledWith(
+      'acme/greet',
+      7,
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(fakes.jobs.get('acme/greet#7:check')?.state).toBe('running');
+  });
+
+  it('a failed build starts no check', async () => {
+    captureErrorLog();
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+    fakes.builder.build.mockRejectedValue(new TourBuildError('bad json', 'raw output excerpt'));
+
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+
+    expect(fakes.jobs.get('acme/greet#7')?.state).toBe('failed');
+    expect(fakes.checker.run).not.toHaveBeenCalled();
+    expect(fakes.jobs.get('acme/greet#7:check')).toBeNull();
+  });
+
+  it('the switch off starts no check', async () => {
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+
+    expect(fakes.jobs.get('acme/greet#7')?.state).toBe('done');
+    expect(fakes.checker.run).not.toHaveBeenCalled();
+    expect(fakes.jobs.get('acme/greet#7:check')).toBeNull();
+  });
+
+  it('a check that is already running is not started again by a build', async () => {
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+    fakes.jobs.start('acme/greet#7:check', () => new Promise(() => {}));
+
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+
+    expect(fakes.checker.run).not.toHaveBeenCalled();
   });
 
   it('failed job shows error', async () => {

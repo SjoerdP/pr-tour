@@ -1359,6 +1359,7 @@ describe('flow map', () => {
           pending: false,
           outdated: false,
           error: null,
+          claude: { enabled: false, state: 'not-run' },
         });
         const tour = twoFlows();
         const [foundation] = tour.foundations;

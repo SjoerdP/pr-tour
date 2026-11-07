@@ -18,6 +18,7 @@ import {
   TourBuildError,
   type TourBuilder,
 } from './build.js';
+import type { ClaudeChecker } from './claude-check.js';
 import { findFileDiff, parseDiff } from './diff.js';
 import { CommandError } from './exec.js';
 import { InvalidRepoError, PrNotFoundError, type GitHub } from './github.js';
@@ -37,6 +38,8 @@ export type AppDeps = {
   builder: Pick<TourBuilder, 'build'>;
   review: Pick<ReviewGitHub, 'reviewState' | 'submitReview' | 'setResolved'>;
   problems: Pick<ProblemsGitHub, 'checkRuns'>;
+  /** Claude's check, run as its own job after a build or on request. */
+  checker: Pick<ClaudeChecker, 'run'>;
   jobs: Jobs;
   /** The port the server listens on; the only one the `Host` header may name. */
   port: number;
@@ -104,8 +107,34 @@ function errorStatus(err: unknown): 400 | 403 | 404 | 409 | 500 | 502 {
  * `127.0.0.1:<port>` or `localhost:<port>`, may use it.
  */
 export function createApp(deps: AppDeps): Hono {
-  const { github, repos, store, builder, review, problems, jobs, port } = deps;
+  const { github, repos, store, builder, review, problems, checker, jobs, port } = deps;
   const app = new Hono();
+
+  /**
+   * Start Claude's check of `repo#pr` as the job `<key>:check`, unless one is running. The
+   * checker stores a failed check on the tour, so the job fails only when it could not run.
+   */
+  function startCheck(repo: string, pr: number, key: string): void {
+    const checkKey = `${key}:check`;
+    jobs.start(checkKey, async (log, progress) => {
+      try {
+        await checker.run(repo, pr, log, progress);
+      } catch (err) {
+        console.error(`Claude's check of ${key} failed:\n${logDetail(err)}`);
+        throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
+      }
+    });
+  }
+
+  /** Whether the repo's switch says to run Claude's check after a build; off when unreadable. */
+  function checkAfterBuild(repo: string): boolean {
+    try {
+      return store.repoSettings(repo).claudeCheck;
+    } catch (err) {
+      console.error(`Reading the settings of ${repo} failed:\n${logDetail(err)}`);
+      return false;
+    }
+  }
 
   /** The stored tour; a tour that no longer reads is logged and treated as missing, so it can be rebuilt. */
   function readTour(repo: string, pr: number): Tour | null {
@@ -211,6 +240,11 @@ export function createApp(deps: AppDeps): Hono {
         console.error(`Building the tour of ${key} failed:\n${logDetail(err)}`);
         throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
       }
+      // Its own job: the build is done, and the check's result is a note, never a failed build.
+      if (checkAfterBuild(repo)) {
+        log("Starting Claude's check for possible problems");
+        startCheck(repo, pr, key);
+      }
     });
     return c.json({ job: jobs.get(key) }, 202);
   });
@@ -258,7 +292,17 @@ export function createApp(deps: AppDeps): Hono {
     return c.body(null, 204);
   });
 
-  registerReviewRoutes(app, { review, problems, github, store, repos, readTour, requireTour });
+  registerReviewRoutes(app, {
+    review,
+    problems,
+    github,
+    store,
+    repos,
+    readTour,
+    requireTour,
+    startCheck,
+    checkJob: (key) => jobs.get(`${key}:check`),
+  });
 
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
