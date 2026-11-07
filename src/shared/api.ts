@@ -71,6 +71,12 @@ export type PrResponse = {
   job: Job | null;
 };
 
+/** Settings kept per repo in the local database. */
+export type RepoSettings = {
+  /** After a tour build, also ask Claude to look for possible problems. Off by default. */
+  claudeCheck: boolean;
+};
+
 /** What the user said about a possible problem: it is real, or it is not. */
 export type ProblemMark = 'real' | 'not';
 

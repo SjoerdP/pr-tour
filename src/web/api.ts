@@ -6,6 +6,7 @@ import type {
   PrResponse,
   ProblemMark,
   ProblemsResponse,
+  RepoSettings,
 } from '../shared/api.js';
 import type { FileDiff } from '../shared/diff.js';
 import type {
@@ -37,6 +38,12 @@ export class ApiError extends Error {
 function prPath(repo: string, pr: number): string {
   const [owner = '', name = ''] = repo.split('/');
   return `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${pr}`;
+}
+
+/** `/api/repo/:owner/:name`. `repo` is `owner/name`. */
+function repoPath(repo: string): string {
+  const [owner = '', name = ''] = repo.split('/');
+  return `/api/repo/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -189,4 +196,13 @@ export function setProblemMark(
   mark: ProblemMark | null,
 ): Promise<void> {
   return request(`${prPath(repo, pr)}/problems/marks`, withJson('POST', { key, mark }));
+}
+
+/** The repo's settings, such as whether Claude also looks for possible problems. */
+export function getRepoSettings(repo: string): Promise<RepoSettings> {
+  return request(`${repoPath(repo)}/settings`);
+}
+
+export function setRepoSettings(repo: string, settings: RepoSettings): Promise<void> {
+  return request(`${repoPath(repo)}/settings`, withJson('PUT', settings));
 }

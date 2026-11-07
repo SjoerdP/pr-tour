@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { InboxPr, InboxResponse, InboxSummary, PrResponse } from '../shared/api.js';
+import type {
+  InboxPr,
+  InboxResponse,
+  InboxSummary,
+  PrResponse,
+  RepoSettings,
+} from '../shared/api.js';
 import { homeIds, type Tour } from '../shared/tour.js';
 import {
   checkReplace,
@@ -16,7 +22,7 @@ import { findFileDiff, parseDiff } from './diff.js';
 import { CommandError } from './exec.js';
 import { InvalidRepoError, PrNotFoundError, type GitHub } from './github.js';
 import { GraphqlError } from './graphql.js';
-import { HttpError, jsonBody, optionalJsonBody, parse, prParams } from './http.js';
+import { HttpError, jsonBody, optionalJsonBody, parse, prParams, repoParams } from './http.js';
 import type { Jobs } from './jobs.js';
 import type { ProblemsGitHub } from './problems-github.js';
 import type { RepoManager } from './repo.js';
@@ -60,6 +66,8 @@ const SeenBodySchema = z.object({
 
 /** `replace: true` confirms replacing a tour while the PR has unsent drafts. */
 const BuildBodySchema = z.object({ replace: z.boolean().optional() });
+
+const RepoSettingsSchema = z.object({ claudeCheck: z.boolean() });
 
 /** Full detail of an error, for the server log. */
 function logDetail(err: unknown): string {
@@ -235,6 +243,18 @@ export function createApp(deps: AppDeps): Hono {
       throw new HttpError(400, `${homeId} is not a step of this tour`);
     }
     store.markSeen(repo, pr, homeId, contentHash);
+    return c.body(null, 204);
+  });
+
+  app.get('/api/repo/:owner/:name/settings', (c) => {
+    const body: RepoSettings = store.repoSettings(repoParams(c));
+    return c.json(body);
+  });
+
+  app.put('/api/repo/:owner/:name/settings', async (c) => {
+    const repo = repoParams(c);
+    const settings = await jsonBody(c, RepoSettingsSchema, 'repo settings');
+    store.setRepoSettings(repo, settings);
     return c.body(null, 204);
   });
 

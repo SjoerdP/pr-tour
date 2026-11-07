@@ -147,6 +147,19 @@ describe('Store', () => {
     expect(store.problemMarks('acme/loans', 8)).toEqual({ PRRT_2: 'real' });
   });
 
+  it('repo settings default to off and are saved per repo', () => {
+    const store = new Store(':memory:');
+    expect(store.repoSettings('acme/loans')).toEqual({ claudeCheck: false });
+
+    store.setRepoSettings('Acme/Loans', { claudeCheck: true });
+    expect(store.repoSettings('acme/loans')).toEqual({ claudeCheck: true });
+    expect(store.repoSettings('ACME/LOANS')).toEqual({ claudeCheck: true });
+    expect(store.repoSettings('acme/other')).toEqual({ claudeCheck: false });
+
+    store.setRepoSettings('acme/loans', { claudeCheck: false });
+    expect(store.repoSettings('acme/loans')).toEqual({ claudeCheck: false });
+  });
+
   it('seen marks are kept per PR', () => {
     const store = new Store(':memory:');
     store.markSeen('acme/loans', 7, 'f1', 'h');
@@ -418,7 +431,7 @@ describe('Store migration', () => {
     store.close();
 
     const check = new Database(path);
-    expect(check.pragma('user_version', { simple: true })).toBe(3);
+    expect(check.pragma('user_version', { simple: true })).toBe(4);
     check.close();
   });
 });

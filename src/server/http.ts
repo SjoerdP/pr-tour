@@ -33,6 +33,8 @@ const PrParamsSchema = z.object({
     .refine((pr) => pr <= MAX_PR),
 });
 
+const RepoParamsSchema = z.object({ owner: NamePartSchema, name: NamePartSchema });
+
 /** `value` checked against `schema`; a mismatch is a 400 naming `what`. */
 export function parse<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
   const result = schema.safeParse(value);
@@ -48,6 +50,12 @@ export function prParams(c: Context) {
   const { owner, name, pr } = parse(PrParamsSchema, c.req.param(), 'PR in the URL');
   const repo = `${owner}/${name}`.toLowerCase();
   return { repo, pr, key: `${repo}#${pr}` };
+}
+
+/** The `:owner/:name` params as a lowercased `owner/name`, like `prParams`. */
+export function repoParams(c: Context): string {
+  const { owner, name } = parse(RepoParamsSchema, c.req.param(), 'repo in the URL');
+  return `${owner}/${name}`.toLowerCase();
 }
 
 /** The request body as JSON checked against `schema`. */

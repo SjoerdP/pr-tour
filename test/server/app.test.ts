@@ -769,6 +769,53 @@ describe('POST /api/pr/:owner/:name/:pr/seen', () => {
   });
 });
 
+describe('/api/repo/:owner/:name/settings', () => {
+  it('GET and PUT repo settings', async () => {
+    const before = await api('/api/repo/acme/loans/settings');
+    expect(before.status).toBe(200);
+    expect(await json(before)).toEqual({ claudeCheck: false });
+
+    const put = await api('/api/repo/Acme/Loans/settings', {
+      method: 'PUT',
+      body: { claudeCheck: true },
+    });
+    expect(put.status).toBe(204);
+    expect(fakes.store.repoSettings('acme/loans')).toEqual({ claudeCheck: true });
+
+    const after = await api('/api/repo/acme/loans/settings');
+    expect(await json(after)).toEqual({ claudeCheck: true });
+  });
+
+  it('PUT rejects a bad body', async () => {
+    for (const body of [{}, { claudeCheck: 'yes' }, { claudeCheck: 1 }, null]) {
+      const res = await api('/api/repo/acme/loans/settings', { method: 'PUT', body });
+      expect(res.status).toBe(400);
+    }
+    const notJson = await app.request('/api/repo/acme/loans/settings', {
+      method: 'PUT',
+      headers: { Host: HOST, 'X-PR-Tour': '1', 'Content-Type': 'application/json' },
+      body: '{not json',
+    });
+    expect(notJson.status).toBe(400);
+    expect(fakes.store.repoSettings('acme/loans')).toEqual({ claudeCheck: false });
+  });
+
+  it('PUT without the X-PR-Tour header is refused', async () => {
+    const res = await app.request('/api/repo/acme/loans/settings', {
+      method: 'PUT',
+      headers: { Host: HOST, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ claudeCheck: true }),
+    });
+    expect(res.status).toBe(403);
+    expect(fakes.store.repoSettings('acme/loans')).toEqual({ claudeCheck: false });
+  });
+
+  it('a bad repo name in the URL is 400', async () => {
+    expect((await api('/api/repo/acme/.../settings')).status).toBe(400);
+    expect((await api('/api/repo/acme/bad%20name/settings')).status).toBe(400);
+  });
+});
+
 describe('web app', () => {
   let webDir: string;
 
