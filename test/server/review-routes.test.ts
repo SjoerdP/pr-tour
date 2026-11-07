@@ -1142,6 +1142,22 @@ describe('Claude check on /problems', () => {
     expect(on.claude.enabled).toBe(true);
   });
 
+  it('a failed read of the repo settings counts as off', async () => {
+    captureErrorLog();
+    fakes.store.saveTour(greetTour());
+    fakes.problems.checkRuns.mockResolvedValue({ runs: [LINT_RUN], pending: false });
+    vi.spyOn(fakes.store, 'repoSettings').mockImplementation(() => {
+      throw new Error('database is locked');
+    });
+
+    const res = await api('/problems');
+
+    expect(res.status).toBe(200);
+    const body = await json<ProblemsResponse>(res);
+    expect(body.claude).toEqual({ enabled: false, state: 'not-run' });
+    expect(body.problems).toHaveLength(1);
+  });
+
   it('Claude problems still show when CI cannot be read', async () => {
     captureErrorLog();
     fakes.problems.checkRuns.mockRejectedValue(new GraphqlError('Something went wrong'));

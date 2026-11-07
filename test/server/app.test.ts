@@ -652,14 +652,54 @@ describe('POST /api/pr/:owner/:name/:pr/tour', () => {
     expect(fakes.jobs.get('acme/greet#7:check')).toBeNull();
   });
 
-  it('a check that is already running is not started again by a build', async () => {
+  it('a build that finishes while a check runs starts one more check after it', async () => {
     fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
-    fakes.jobs.start('acme/greet#7:check', () => new Promise(() => {}));
+    let endCheck = () => {};
+    fakes.checker.run.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endCheck = () => resolve({ ranAt: '', ms: 0, problems: [], dropped: 0 });
+        }),
+    );
 
     await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
     await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
 
-    expect(fakes.checker.run).not.toHaveBeenCalled();
+    // A rebuild while the first check runs: its check waits, it does not run alongside.
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
+
+    endCheck();
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(2);
+    expect(fakes.jobs.get('acme/greet#7:check')?.state).toBe('running');
+  });
+
+  it('several requests while a check runs start only one more check', async () => {
+    fakes.store.saveTour(greetTour());
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+    let failCheck = () => {};
+    fakes.checker.run.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failCheck = () => reject(new Error('boom'));
+        }),
+    );
+    captureErrorLog();
+
+    await api('/api/pr/acme/greet/7/problems/claude', { method: 'POST' });
+    await api('/api/pr/acme/greet/7/problems/claude', { method: 'POST' });
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
+
+    // The follow-up also starts when the running check fails.
+    failCheck();
+    await flush();
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(2);
   });
 
   it('failed job shows error', async () => {

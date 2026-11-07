@@ -81,8 +81,9 @@ export type RepoSettings = {
 export type ProblemMark = 'real' | 'not';
 
 /**
- * Claude's check of a tour. `state` is `running` while a check job runs; otherwise it comes
- * from the result stored on the tour: `failed` when it has an error, `not-run` without one.
+ * Claude's check of a tour. `state` is `running` while a check job runs. Otherwise it comes
+ * from the result stored on the tour: `failed` when the stored check has an error, `done` when
+ * it has none, and `not-run` when nothing is stored.
  */
 export type ClaudeCheckStatus = {
   /** The repo's switch: a finished build also starts the check. */

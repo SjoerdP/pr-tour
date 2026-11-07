@@ -38,8 +38,10 @@ export type ReviewRouteDeps = {
   readTour: (repo: string, pr: number) => Tour | null;
   /** The stored tour; throws a 404 `HttpError` without one. */
   requireTour: (repo: string, pr: number) => Tour;
-  /** Start Claude's check of `repo#pr` (`key`), unless one is running. */
+  /** Start Claude's check of `repo#pr` (`key`); while one runs, one more starts after it. */
   startCheck: (repo: string, pr: number, key: string) => void;
+  /** The repo's switch for Claude's check; false when it cannot be read. */
+  claudeCheckOn: (repo: string) => boolean;
   /** The PR's latest Claude check job (`key` is `repo#pr`), or null. */
   checkJob: (key: string) => Job | null;
 };
@@ -110,8 +112,18 @@ const PR = '/api/pr/:owner/:name/:pr';
 
 /** Mount the review routes under `/api/pr/:owner/:name/:pr`. */
 export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
-  const { review, problems, github, store, repos, readTour, requireTour, startCheck, checkJob } =
-    deps;
+  const {
+    review,
+    problems,
+    github,
+    store,
+    repos,
+    readTour,
+    requireTour,
+    startCheck,
+    claudeCheckOn,
+    checkJob,
+  } = deps;
   /**
    * PRs (`repo#pr` keys) with a review being sent. A second submit (a double click) would
    * send the same drafts again, and a review on GitHub cannot be taken back.
@@ -303,7 +315,7 @@ export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
       pending: ci.pending,
       outdated,
       error: ci.error,
-      claude: claudeStatus(store.repoSettings(repo).claudeCheck, tour, checkJob(key)),
+      claude: claudeStatus(claudeCheckOn(repo), tour, checkJob(key)),
     };
     return c.json(body);
   });

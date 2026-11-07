@@ -111,23 +111,37 @@ export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
 
   /**
-   * Start Claude's check of `repo#pr` as the job `<key>:check`, unless one is running. The
-   * checker stores a failed check on the tour, so the job fails only when it could not run.
+   * Check job keys asked for while that check ran. The running check drops its result when the
+   * tour changed under it, so one more check runs when it ends.
+   */
+  const waitingChecks = new Set<string>();
+
+  /**
+   * Start Claude's check of `repo#pr` as the job `<key>:check`. While one runs, the request
+   * waits, and one more check starts when the running one ends: one job at a time. The checker
+   * stores a failed check on the tour, so the job fails only when it could not run.
    */
   function startCheck(repo: string, pr: number, key: string): void {
     const checkKey = `${key}:check`;
-    jobs.start(checkKey, async (log, progress) => {
-      try {
-        await checker.run(repo, pr, log, progress);
-      } catch (err) {
-        console.error(`Claude's check of ${key} failed:\n${logDetail(err)}`);
-        throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
-      }
-    });
+    const started = jobs.start(
+      checkKey,
+      async (log, progress) => {
+        try {
+          await checker.run(repo, pr, log, progress);
+        } catch (err) {
+          console.error(`Claude's check of ${key} failed:\n${logDetail(err)}`);
+          throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
+        }
+      },
+      () => {
+        if (waitingChecks.delete(checkKey)) startCheck(repo, pr, key);
+      },
+    );
+    if (!started) waitingChecks.add(checkKey);
   }
 
-  /** Whether the repo's switch says to run Claude's check after a build; off when unreadable. */
-  function checkAfterBuild(repo: string): boolean {
+  /** The repo's switch for Claude's check; off when the settings cannot be read. */
+  function claudeCheckOn(repo: string): boolean {
     try {
       return store.repoSettings(repo).claudeCheck;
     } catch (err) {
@@ -241,7 +255,7 @@ export function createApp(deps: AppDeps): Hono {
         throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
       }
       // Its own job: the build is done, and the check's result is a note, never a failed build.
-      if (checkAfterBuild(repo)) {
+      if (claudeCheckOn(repo)) {
         log("Starting Claude's check for possible problems");
         startCheck(repo, pr, key);
       }
@@ -301,6 +315,7 @@ export function createApp(deps: AppDeps): Hono {
     readTour,
     requireTour,
     startCheck,
+    claudeCheckOn,
     checkJob: (key) => jobs.get(`${key}:check`),
   });
 
