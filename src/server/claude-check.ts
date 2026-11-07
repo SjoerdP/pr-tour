@@ -217,7 +217,7 @@ function readLines(root: string, path: string): string[] | null {
   } catch {
     return null;
   }
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   if (text.endsWith('\n')) lines.pop();
   return lines;
 }
@@ -276,7 +276,12 @@ export class ClaudeChecker {
         error,
       };
     }
-    this.save(tour, check, onLog);
+    try {
+      this.save(tour, check, onLog);
+    } catch (err) {
+      // A failed check never fails the job; nor does a check that cannot be stored.
+      onLog(`Claude's check could not be saved: ${(err as Error).message}`);
+    }
     return check;
   }
 

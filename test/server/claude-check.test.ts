@@ -316,6 +316,32 @@ describe('ClaudeChecker', () => {
     expect(store.getTour('acme/loans', 42)!.claudeCheck).toBeUndefined();
   });
 
+  it('does not throw when the check cannot be saved', async () => {
+    store.saveTour(tourAt());
+    const { check } = checker([answerWith([found()])]);
+    store.saveTour = () => {
+      throw new Error('disk full');
+    };
+    const log: string[] = [];
+
+    const result = await check.run('acme/loans', 42, (l) => log.push(l), noop);
+
+    expect(result.problems).toHaveLength(1);
+    expect(log).toContain("Claude's check could not be saved: disk full");
+  });
+
+  it('reads the line text of a file with CRLF line ends without the CR', async () => {
+    writeFileSync(join(worktree, 'src', 'loans', 'repay.ts'), REPAY_AT_HEAD.replace(/\n/g, '\r\n'));
+    store.saveTour(tourAt());
+    const { check } = checker([answerWith([found()])]);
+
+    const result = await check.run('acme/loans', 42, noop, noop);
+
+    expect(result.problems[0]!.key).toBe(
+      `claude|src/loans/repay.ts|${shortHash('  loan.balance -= amount;')}|Balance can go below zero`,
+    );
+  });
+
   it('throws when there is no tour', async () => {
     const { check } = checker([]);
 
