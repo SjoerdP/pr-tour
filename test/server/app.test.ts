@@ -702,6 +702,28 @@ describe('POST /api/pr/:owner/:name/:pr/tour', () => {
     expect(fakes.checker.run).toHaveBeenCalledTimes(2);
   });
 
+  it('a POST while a check runs starts no more checks', async () => {
+    fakes.store.saveTour(greetTour());
+    let endCheck = () => {};
+    fakes.checker.run.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endCheck = () => resolve({ ranAt: '', ms: 0, problems: [], dropped: 0 });
+        }),
+    );
+
+    await api('/api/pr/acme/greet/7/problems/claude', { method: 'POST' });
+    const second = await api('/api/pr/acme/greet/7/problems/claude', { method: 'POST' });
+    expect(second.status).toBe(202);
+    expect((await json<{ job: Job }>(second)).job.state).toBe('running');
+
+    endCheck();
+    await flush();
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
+    expect(fakes.jobs.get('acme/greet#7:check')?.state).toBe('done');
+  });
+
   it('failed job shows error', async () => {
     captureErrorLog();
     fakes.builder.build.mockRejectedValue(new TourBuildError('bad json', 'raw output excerpt'));

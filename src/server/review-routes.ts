@@ -38,7 +38,7 @@ export type ReviewRouteDeps = {
   readTour: (repo: string, pr: number) => Tour | null;
   /** The stored tour; throws a 404 `HttpError` without one. */
   requireTour: (repo: string, pr: number) => Tour;
-  /** Start Claude's check of `repo#pr` (`key`); while one runs, one more starts after it. */
+  /** Start Claude's check of `repo#pr` (`key`), unless one is running. */
   startCheck: (repo: string, pr: number, key: string) => void;
   /** The repo's switch for Claude's check; false when it cannot be read. */
   claudeCheckOn: (repo: string) => boolean;

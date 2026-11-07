@@ -111,17 +111,18 @@ export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
 
   /**
-   * Check job keys asked for while that check ran. The running check drops its result when the
-   * tour changed under it, so one more check runs when it ends.
+   * Check job keys a finished build asked for while that check ran. The running check drops
+   * its result because the tour changed under it, so one more check runs when it ends.
    */
   const waitingChecks = new Set<string>();
 
   /**
-   * Start Claude's check of `repo#pr` as the job `<key>:check`. While one runs, the request
-   * waits, and one more check starts when the running one ends: one job at a time. The checker
-   * stores a failed check on the tour, so the job fails only when it could not run.
+   * Start Claude's check of `repo#pr` as the job `<key>:check`; one job at a time. While one
+   * runs, `queue: true` (a finished build: a new tour) makes one more check start when it ends;
+   * `queue: false` (a request from the page) leaves the running check as the answer. The
+   * checker stores a failed check on the tour, so the job fails only when it could not run.
    */
-  function startCheck(repo: string, pr: number, key: string): void {
+  function startCheck(repo: string, pr: number, key: string, { queue }: { queue: boolean }): void {
     const checkKey = `${key}:check`;
     const started = jobs.start(
       checkKey,
@@ -134,10 +135,10 @@ export function createApp(deps: AppDeps): Hono {
         }
       },
       () => {
-        if (waitingChecks.delete(checkKey)) startCheck(repo, pr, key);
+        if (waitingChecks.delete(checkKey)) startCheck(repo, pr, key, { queue: false });
       },
     );
-    if (!started) waitingChecks.add(checkKey);
+    if (!started && queue) waitingChecks.add(checkKey);
   }
 
   /** The repo's switch for Claude's check; off when the settings cannot be read. */
@@ -257,7 +258,7 @@ export function createApp(deps: AppDeps): Hono {
       // Its own job: the build is done, and the check's result is a note, never a failed build.
       if (claudeCheckOn(repo)) {
         log("Starting Claude's check for possible problems");
-        startCheck(repo, pr, key);
+        startCheck(repo, pr, key, { queue: true });
       }
     });
     return c.json({ job: jobs.get(key) }, 202);
@@ -314,7 +315,7 @@ export function createApp(deps: AppDeps): Hono {
     repos,
     readTour,
     requireTour,
-    startCheck,
+    startCheck: (repo, pr, key) => startCheck(repo, pr, key, { queue: false }),
     claudeCheckOn,
     checkJob: (key) => jobs.get(`${key}:check`),
   });
