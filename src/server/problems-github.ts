@@ -1,12 +1,12 @@
 // Possible problems from CI on GitHub: the check runs of the tour's head commit, their line
 // annotations, and failed runs.
 
-import { createHash } from 'node:crypto';
 import type { Level, Problem } from '../shared/problems.js';
 import type { Tour } from '../shared/tour.js';
 import { lineChanges, type FileDiff } from './diff.js';
 import type { Runner } from './exec.js';
 import { ghGraphql, GraphqlError, splitRepo } from './graphql.js';
+import { shortHash } from './hash.js';
 
 type AnnotationLevel = 'NOTICE' | 'WARNING' | 'FAILURE';
 
@@ -178,11 +178,6 @@ const PASS_WORD = /\bPASS(ED)?\b|\bpassed\b|^\s*ok\b|✓|✔/;
 
 function isFailureLine(line: string): boolean {
   return FAILURE_WORD.test(line) && !PASS_WORD.test(line);
-}
-
-/** The first 16 hex digits of the SHA-1 of `text`. */
-function shortHash(text: string): string {
-  return createHash('sha1').update(text).digest('hex').slice(0, 16);
 }
 
 function lineId(file: string, line: number): string {

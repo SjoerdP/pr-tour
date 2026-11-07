@@ -174,7 +174,7 @@ function hashHomes(body: TourBody, files: FileDiff[]): Record<string, string> {
  * the first ```json fenced block; else everything from the first `{` to the last `}`.
  * The whole answer goes first because a valid tour can itself contain a fence in a string.
  */
-function extractJson(text: string): string | null {
+export function extractJson(text: string): string | null {
   const trimmed = text.trim();
   try {
     JSON.parse(trimmed);
@@ -271,13 +271,86 @@ function progressReader(onProgress: (line: string) => void): (line: string) => v
   };
 }
 
-function excerpt(text: string): string {
+export function excerpt(text: string): string {
   return text.length > EXCERPT_CHARS ? `${text.slice(0, EXCERPT_CHARS)}\n[...]` : text;
 }
 
 /** `owner/name` → `owner__name` for file names; repo names are checked by `RepoManager`. */
-function slug(repo: string): string {
+export function slug(repo: string): string {
   return repo.toLowerCase().replace('/', '__');
+}
+
+/**
+ * One read-only `claude -p` run in `worktree`, through `run`; returns its final answer text.
+ * The tour build, its review and Claude's check all use it. `addDir` is one more directory
+ * the file tools may read (the diff's). `limits` are the total and silent times after which
+ * the run is stopped. `onProgress` gets what Claude has done so far while it runs, and
+ * `undefined` when the run ends.
+ */
+export async function runClaude(
+  run: Runner,
+  prompt: string,
+  worktree: string,
+  addDir: string | undefined,
+  limits: { timeoutMs: number; idleTimeoutMs?: number },
+  /** What the run is for, as it reads after "before finishing": `the tour`, `the review`. */
+  what: string,
+  onProgress: (line: string | undefined) => void = () => {},
+): Promise<string> {
+  // Read-only and predictable:
+  // - `--tools` makes Read, Grep and Glob the only tools that exist (no Bash, Edit,
+  //   WebFetch), and `--allowedTools` lets them run without a permission prompt.
+  // - `--add-dir` lets the file tools read the diff, which lives outside the worktree.
+  // - `--strict-mcp-config` with no `--mcp-config` loads none of the user's MCP servers.
+  // - `--disable-slash-commands` keeps the user's skills and commands out of the run.
+  // - `--setting-sources ''` loads no settings files. The worktree is the PR's code, and
+  //   `-p` has no trust prompt, so its `.claude/settings.json` hooks would otherwise run
+  //   shell commands on this machine. It also keeps the user's plugins and their hooks out.
+  // - `--no-session-persistence` keeps these runs out of the user's session history.
+  // - `stream-json` prints each step as it happens, so a silent run can be told from a slow
+  //   one; partial messages keep it printing while Claude writes a long answer.
+  // The prompt goes on stdin, not argv: it holds the whole JSON schema.
+  const args = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--tools',
+    'Read,Grep,Glob',
+    ...(addDir !== undefined ? ['--add-dir', addDir] : []),
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '--setting-sources',
+    '',
+    '--no-session-persistence',
+    '--allowedTools',
+    'Read',
+    'Grep',
+    'Glob',
+  ];
+  const result = await run('claude', args, {
+    cwd: worktree,
+    input: prompt,
+    ...limits,
+    onLine: progressReader(onProgress),
+  }).finally(() => onProgress(undefined));
+  if (result.code !== 0) {
+    const reason = firstLine(result.stderr) ?? `exit code ${result.code}`;
+    throw new TourBuildError(
+      `Claude failed to run: ${reason}`,
+      `claude exited with code ${result.code}\n${excerpt(result.stderr)}\n${excerpt(result.stdout)}`,
+    );
+  }
+  const output = resultEvent(result.stdout);
+  if (output === null) {
+    throw new TourBuildError('Claude gave output pr-tour cannot read.', excerpt(result.stdout));
+  }
+  const { result: text, is_error: isError } = output as { result?: unknown; is_error?: unknown };
+  if (isError === true || typeof text !== 'string') {
+    throw new TourBuildError(`Claude stopped before finishing ${what}.`, excerpt(result.stdout));
+  }
+  return text;
 }
 
 export type TourBuilderDeps = {
@@ -466,7 +539,8 @@ export class TourBuilder {
         attempt === 1 ? 'Asking Claude for a tour' : 'Answer was not a valid tour; asking again',
       );
       const prompt = tourPrompt({ diffPath, functionsPath, pr, jsonSchema, retryError });
-      lastAnswer = await this.runClaude(
+      lastAnswer = await runClaude(
+        this.deps.run,
         prompt,
         worktree,
         dirname(diffPath),
@@ -486,79 +560,6 @@ export class TourBuilder {
   }
 
   /**
-   * One `claude -p` run in `worktree`; returns its final answer text. `addDir` is one more
-   * directory the file tools may read (the diff's). `limits` are the total and silent times
-   * after which the run is stopped. `onProgress` gets what Claude has done so far while it
-   * runs, and `undefined` when the run ends.
-   */
-  private async runClaude(
-    prompt: string,
-    worktree: string,
-    addDir: string | undefined,
-    limits: { timeoutMs: number; idleTimeoutMs?: number },
-    /** What the run is for, as it reads after "before finishing": `the tour`, `the review`. */
-    what: string,
-    onProgress: (line: string | undefined) => void = () => {},
-  ): Promise<string> {
-    // Read-only and predictable:
-    // - `--tools` makes Read, Grep and Glob the only tools that exist (no Bash, Edit,
-    //   WebFetch), and `--allowedTools` lets them run without a permission prompt.
-    // - `--add-dir` lets the file tools read the diff, which lives outside the worktree.
-    // - `--strict-mcp-config` with no `--mcp-config` loads none of the user's MCP servers.
-    // - `--disable-slash-commands` keeps the user's skills and commands out of the run.
-    // - `--setting-sources ''` loads no settings files. The worktree is the PR's code, and
-    //   `-p` has no trust prompt, so its `.claude/settings.json` hooks would otherwise run
-    //   shell commands on this machine. It also keeps the user's plugins and their hooks out.
-    // - `--no-session-persistence` keeps these runs out of the user's session history.
-    // - `stream-json` prints each step as it happens, so a silent run can be told from a slow
-    //   one; partial messages keep it printing while Claude writes a long answer.
-    // The prompt goes on stdin, not argv: it holds the whole JSON schema.
-    const args = [
-      '-p',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--include-partial-messages',
-      '--tools',
-      'Read,Grep,Glob',
-      ...(addDir !== undefined ? ['--add-dir', addDir] : []),
-      '--strict-mcp-config',
-      '--disable-slash-commands',
-      '--setting-sources',
-      '',
-      '--no-session-persistence',
-      '--allowedTools',
-      'Read',
-      'Grep',
-      'Glob',
-    ];
-    const result = await this.deps
-      .run('claude', args, {
-        cwd: worktree,
-        input: prompt,
-        ...limits,
-        onLine: progressReader(onProgress),
-      })
-      .finally(() => onProgress(undefined));
-    if (result.code !== 0) {
-      const reason = firstLine(result.stderr) ?? `exit code ${result.code}`;
-      throw new TourBuildError(
-        `Claude failed to run: ${reason}`,
-        `claude exited with code ${result.code}\n${excerpt(result.stderr)}\n${excerpt(result.stdout)}`,
-      );
-    }
-    const output = resultEvent(result.stdout);
-    if (output === null) {
-      throw new TourBuildError('Claude gave output pr-tour cannot read.', excerpt(result.stdout));
-    }
-    const { result: text, is_error: isError } = output as { result?: unknown; is_error?: unknown };
-    if (isError === true || typeof text !== 'string') {
-      throw new TourBuildError(`Claude stopped before finishing ${what}.`, excerpt(result.stdout));
-    }
-    return text;
-  }
-
-  /**
    * Pass C: Claude reviews the findings once and may fix the story; pass B then checks the
    * changed tour. Never throws: on any failure the pass B tour is kept, with a problem line.
    */
@@ -574,7 +575,8 @@ export class TourBuilder {
     let changes: ReviewChange[];
     try {
       const prompt = reviewPrompt(tour, list, functionCode(worktree, tour, list));
-      const answer = await this.runClaude(
+      const answer = await runClaude(
+        this.deps.run,
         prompt,
         worktree,
         undefined,
