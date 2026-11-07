@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProblemSchema } from './problem-schema.js';
 
 /** A 1-based line number. */
 const line = z.number().int().min(1);
@@ -238,6 +239,19 @@ export const TourMetaSchema = z.object({
 });
 
 /**
+ * Claude's check: an optional pass that looks for possible problems after the tour is saved.
+ * `dropped` counts problems left out because their file is not in the PR or their line is not
+ * in the file at head. `error` is set when the check failed; the tour stays as it was.
+ */
+export const ClaudeCheckSchema = z.object({
+  ranAt: z.string(),
+  ms: z.number().int().min(0),
+  problems: z.array(ProblemSchema),
+  dropped: z.number().int().min(0),
+  error: z.string().optional(),
+});
+
+/**
  * A stored tour. `hashes` maps every home id to its content hash. The
  * unexplained group, if any, lives in `other`.
  */
@@ -249,6 +263,8 @@ export const TourSchema = TourBodySchema.extend(TourMetaSchema.shape).extend({
   }),
   analysis: AnalysisSchema.optional(),
   hashes: z.record(z.string(), z.string()),
+  /** Claude's check, run after the tour was saved. Left out when it has not run. */
+  claudeCheck: ClaudeCheckSchema.optional(),
 });
 
 export type Range = z.infer<typeof RangeSchema>;
@@ -271,6 +287,7 @@ export type OtherGroup = TourBody['other'][number];
 export type OtherItem = OtherGroup['items'][number];
 export type TourMeta = z.infer<typeof TourMetaSchema>;
 export type Tour = z.infer<typeof TourSchema>;
+export type ClaudeCheck = z.infer<typeof ClaudeCheckSchema>;
 
 /** JSON Schema for Claude's output (the shape of `TourBodyInputSchema`). */
 export function tourBodyJsonSchema(): object {

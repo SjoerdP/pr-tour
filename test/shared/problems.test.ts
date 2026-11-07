@@ -192,6 +192,68 @@ describe('mergeProblems', () => {
     expect(mergeProblems([a, b])).toEqual([a, b]);
   });
 
+  it('two linter annotations still do not merge', () => {
+    const a = line('a', 'loans/repay.go', 45);
+    const b = line('b', 'loans/repay.go', 46);
+    expect(mergeProblems([a, b])).toEqual([a, b]);
+  });
+
+  it('merges a Claude problem and a linter annotation on nearby lines', () => {
+    const annotation = line('ci-1', 'loans/repay.go', 46, { level: 'risk' });
+    const claude = line('claude-1', 'loans/repay.go', 45, {
+      level: 'look',
+      title: 'The fee is charged twice on retry.',
+      why: 'Retry calls charge again without checking.',
+      sources: ['Claude'],
+    });
+    expect(mergeProblems([claude, annotation])).toEqual([
+      { ...claude, level: 'risk', sources: ['Claude', 'golangci-lint'] },
+    ]);
+    // Order in the list does not change who gives the text and key.
+    expect(mergeProblems([annotation, claude])).toEqual([
+      { ...claude, level: 'risk', sources: ['Claude', 'golangci-lint'] },
+    ]);
+  });
+
+  it('a bot thread wins over Claude and the linter', () => {
+    const annotation = line('ci-1', 'loans/repay.go', 45, { level: 'look' });
+    const claude = line('claude-1', 'loans/repay.go', 45, {
+      level: 'bug',
+      title: 'The fee is charged twice on retry.',
+      sources: ['Claude'],
+    });
+    const thread = line('thread-1', 'loans/repay.go', 45, {
+      level: 'risk',
+      title: 'Charge the fee before saving.',
+      why: 'The fee is lost when saving fails.',
+      sources: ['CodeRabbit'],
+      url: 'https://github.com/acme/loans/pull/42#discussion_r1',
+      threadId: 'PRRT_1',
+    });
+    const merged = mergeProblems([annotation, claude, thread]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toEqual({
+      ...thread,
+      level: 'bug',
+      sources: ['CodeRabbit', 'Claude', 'golangci-lint'],
+    });
+  });
+
+  it('two Claude problems stay two, and two threads stay two', () => {
+    const c1 = line('c1', 'loans/repay.go', 45, { sources: ['Claude'] });
+    const c2 = line('c2', 'loans/repay.go', 46, { sources: ['Claude'] });
+    expect(mergeProblems([c1, c2])).toEqual([c1, c2]);
+    const t1 = line('t1', 'loans/repay.go', 45, { sources: ['CodeRabbit'], threadId: 'PRRT_1' });
+    const t2 = line('t2', 'loans/repay.go', 46, { sources: ['Copilot'], threadId: 'PRRT_2' });
+    expect(mergeProblems([t1, t2])).toEqual([t1, t2]);
+  });
+
+  it('does not merge a Claude problem 3 lines from a linter annotation', () => {
+    const claude = line('c', 'loans/repay.go', 45, { sources: ['Claude'] });
+    const a = line('a', 'loans/repay.go', 48);
+    expect(mergeProblems([claude, a])).toEqual([claude, a]);
+  });
+
   it('does not merge 3 lines apart', () => {
     const thread = line('t', 'loans/repay.go', 45, { sources: ['CodeRabbit'], threadId: 'PRRT_1' });
     const a = line('a', 'loans/repay.go', 48);
