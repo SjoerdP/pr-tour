@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlacedProblem } from '../shared/problems.js';
+import { getRepoSettings, setRepoSettings } from './api.js';
 import { BuildStatus } from './BuildStatus.js';
 import type { Reveal, RevealPlace } from './code-lines.js';
 import { ComposerMemory, ComposerMemoryContext } from './composer-memory.js';
+import { errorText } from './errors.js';
 import {
   flowStepAt,
   homesInOrder,
@@ -528,6 +530,7 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                   >
                     Rebuild tour
                   </button>
+                  <ClaudeCheckSwitch repo={repo} />
                 </div>
               )}
               {tour ? (
@@ -543,9 +546,12 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                 <section className="build-panel">
                   <p>There is no tour for this pull request yet.</p>
                   {build.state === 'idle' ? (
-                    <button type="button" className="primary" onClick={startBuild}>
-                      Build tour
-                    </button>
+                    <div className="build-start">
+                      <button type="button" className="primary" onClick={startBuild}>
+                        Build tour
+                      </button>
+                      <ClaudeCheckSwitch repo={repo} />
+                    </div>
                   ) : (
                     <BuildStatus
                       build={build}
@@ -668,5 +674,63 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
         </div>
       </ProblemsContext.Provider>
     </ComposerMemoryContext.Provider>
+  );
+}
+
+/**
+ * The repo's switch for Claude's check, next to Build tour and Rebuild tour: when it is on, a
+ * finished build also asks Claude to look for possible problems. A change shows at once and is
+ * saved in the background; when saving fails, it is taken back and a line says why.
+ */
+function ClaudeCheckSwitch({ repo }: { repo: string }) {
+  const [read, setRead] = useState<{ repo: string; on: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    getRepoSettings(repo).then(
+      (settings) => {
+        if (live) setRead({ repo, on: settings.claudeCheck });
+      },
+      (err: unknown) => {
+        if (!live) return;
+        // Off, as by default; a change can still be saved.
+        setRead({ repo, on: false });
+        setError(`Could not read the setting: ${errorText(err)}`);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo]);
+
+  const on = read !== null && read.repo === repo && read.on;
+
+  function change(next: boolean) {
+    setRead({ repo, on: next });
+    setError(null);
+    setRepoSettings(repo, { claudeCheck: next }).catch((err: unknown) => {
+      setRead((now) => (now?.repo === repo ? { repo, on: !next } : now));
+      setError(`Could not save the setting: ${errorText(err)}`);
+    });
+  }
+
+  return (
+    <span className="claude-switch">
+      <label>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={read?.repo !== repo}
+          onChange={(event) => change(event.target.checked)}
+        />{' '}
+        Also look for possible problems (takes a few minutes more)
+      </label>
+      {error !== null && (
+        <span className="error claude-switch-error" role="status">
+          {error}
+        </span>
+      )}
+    </span>
   );
 }

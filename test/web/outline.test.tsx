@@ -16,6 +16,7 @@ vi.mock('../../src/web/api.js', () => ({
   // The tour view loads the PR's review; these tests are not about it: it never arrives.
   getReview: () => new Promise(() => {}),
   getProblems: vi.fn(),
+  getRepoSettings: () => new Promise(() => {}),
 }));
 
 vi.mock('../../src/web/CodeView.js', () => ({

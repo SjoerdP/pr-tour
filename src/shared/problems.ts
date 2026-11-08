@@ -20,8 +20,17 @@ export const LEVEL_LABEL: Record<Level, string> = {
 
 export const LEVEL_ORDER: Level[] = ['bug', 'risk', 'look'];
 
+/** What one source said about a problem that merged into another: its own title and reason. */
+export type MergedText = { sources: string[]; title: string; why?: string };
+
+/**
+ * A problem as the web app shows it. After a merge, `merged` keeps the title and reason of each
+ * problem that folded into it, so each source's own text stays one click away. Never stored.
+ */
+export type ShownProblem = Problem & { merged?: MergedText[] };
+
 /** A problem with the home (foundation, step or other item) it belongs to, if any. */
-export type PlacedProblem = Problem & { homeId: string | null };
+export type PlacedProblem = ShownProblem & { homeId: string | null };
 
 type Home = { id: string; homes: Range[] };
 
@@ -64,7 +73,7 @@ function placeOne(tour: Tour, at: ProblemAt): string | null {
 }
 
 /** Puts each problem on the home it is about; `homeId: null` when no home holds it. */
-export function placeProblems(tour: Tour, problems: Problem[]): PlacedProblem[] {
+export function placeProblems(tour: Tour, problems: ShownProblem[]): PlacedProblem[] {
   return problems.map((p) => ({ ...p, homeId: placeOne(tour, p.at) }));
 }
 
@@ -92,11 +101,12 @@ function rank(p: Problem): number {
  * neither never merge (two linter lines are two findings), and two threads or two Claude
  * problems stay two: each shows as itself. Claude problems fold into a thread first, then
  * the rest fold into the nearest thread or Claude problem that did not merge (a thread on a
- * tie), so a problem never joins one more than 2 lines away.
+ * tie), so a problem never joins one more than 2 lines away. Each problem that folds in
+ * leaves its own sources, title and reason in `merged`.
  */
-export function mergeProblems(problems: Problem[]): Problem[] {
+export function mergeProblems(problems: Problem[]): ShownProblem[] {
   const absorbed = new Set<Problem>();
-  const merged = new Map<Problem, Problem>();
+  const merged = new Map<Problem, ShownProblem>();
   const lines = problems.filter((p) => p.at.kind === 'line');
   const nearest = (p: Problem, targets: Problem[]): Problem | undefined => {
     if (p.at.kind !== 'line') return undefined;
@@ -115,11 +125,15 @@ export function mergeProblems(problems: Problem[]): Problem[] {
     return best;
   };
   const fold = (p: Problem, target: Problem) => {
-    const now = merged.get(target) ?? target;
+    const now: ShownProblem = merged.get(target) ?? target;
     merged.set(target, {
       ...now,
       level: worse(now.level, p.level),
       sources: [...new Set([...now.sources, ...p.sources])],
+      merged: [
+        ...(now.merged ?? []),
+        { sources: p.sources, title: p.title, ...(p.why !== undefined && { why: p.why }) },
+      ],
     });
     absorbed.add(p);
   };

@@ -14,6 +14,7 @@ vi.mock('../../src/web/api.js', async (importActual) => ({
   markSeen: vi.fn(),
   getReview: () => new Promise(() => {}),
   getProblems: () => new Promise(() => {}),
+  getRepoSettings: () => new Promise(() => {}),
 }));
 
 // The code view only says which file and line it shows.

@@ -17,6 +17,7 @@ vi.mock('../../src/web/api.js', () => ({
   markSeen: vi.fn(),
   getReview: vi.fn(),
   getProblems: () => new Promise(() => {}),
+  getRepoSettings: () => new Promise(() => {}),
 }));
 
 vi.mock('../../src/web/CodeView.js', () => ({

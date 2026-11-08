@@ -8,6 +8,7 @@ import * as api from '../../src/web/api.js';
 import { CodeView } from '../../src/web/CodeView.js';
 import { homesInOrder } from '../../src/web/homes.js';
 import { Peek } from '../../src/web/Peek.js';
+import { ProblemCard } from '../../src/web/ProblemCard.js';
 import { StepPane } from '../../src/web/StepPane.js';
 import type { ReviewState } from '../../src/web/useReview.js';
 import { line, problem, WithProblems } from './problems-fake.js';
@@ -492,5 +493,43 @@ describe('Possible problems at the top of the step', () => {
     expect(within(band).getByRole('link', { name: FAILING.title }).getAttribute('href')).toBe(
       FAILING.url,
     );
+  });
+});
+
+describe('ProblemCard', () => {
+  it("shows each merged source's own text behind a small toggle, closed at first", () => {
+    const merged = problem('claude|fee', 'risk', line(PATH, 5), 'F1.S1', {
+      title: 'The fee is charged twice on retry.',
+      sources: ['Claude', 'golangci-lint'],
+      merged: [
+        {
+          sources: ['golangci-lint'],
+          title: 'ineffectual assignment to err',
+          why: 'err is unused.',
+        },
+      ],
+    });
+    render(
+      <WithProblems value={{ problems: [merged] }}>
+        <ProblemCard problem={merged} />
+      </WithProblems>,
+    );
+    const toggle = screen.getByText('What golangci-lint said');
+    const details = toggle.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(toggle);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('ineffectual assignment to err')).toBeTruthy();
+    expect(within(details).getByText('err is unused.')).toBeTruthy();
+  });
+
+  it('shows no toggle when nothing merged', () => {
+    const plain = problem('claude|fee', 'risk', line(PATH, 5), 'F1.S1', { sources: ['Claude'] });
+    render(
+      <WithProblems value={{ problems: [plain] }}>
+        <ProblemCard problem={plain} />
+      </WithProblems>,
+    );
+    expect(screen.queryByText(/said$/)).toBeNull();
   });
 });

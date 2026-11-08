@@ -181,9 +181,38 @@ describe('mergeProblems', () => {
     const other = line('ci-2', 'loans/handler.go', 12);
     const merged = mergeProblems([annotation, thread, other]);
     expect(merged).toEqual([
-      { ...thread, level: 'bug', sources: ['CodeRabbit', 'golangci-lint'] },
+      {
+        ...thread,
+        level: 'bug',
+        sources: ['CodeRabbit', 'golangci-lint'],
+        merged: [{ sources: ['golangci-lint'], title: 'Title ci-1' }],
+      },
       other,
     ]);
+  });
+
+  it("keeps each absorbed source's own title and reason", () => {
+    const thread = line('t', 'loans/repay.go', 45, {
+      title: 'Charge the fee before saving.',
+      sources: ['CodeRabbit'],
+      threadId: 'PRRT_1',
+    });
+    const claude = line('c', 'loans/repay.go', 45, {
+      title: 'The fee is charged twice on retry.',
+      why: 'Retry calls charge again without checking.',
+      sources: ['Claude'],
+    });
+    const [merged] = mergeProblems([thread, claude]);
+    expect(merged?.title).toBe('Charge the fee before saving.');
+    expect(merged?.merged).toEqual([
+      {
+        sources: ['Claude'],
+        title: 'The fee is charged twice on retry.',
+        why: 'Retry calls charge again without checking.',
+      },
+    ]);
+    // A problem that took in nothing has no merged texts.
+    expect(mergeProblems([claude])[0]).not.toHaveProperty('merged');
   });
 
   it('does not merge two annotations on the same line', () => {
@@ -206,13 +235,15 @@ describe('mergeProblems', () => {
       why: 'Retry calls charge again without checking.',
       sources: ['Claude'],
     });
-    expect(mergeProblems([claude, annotation])).toEqual([
-      { ...claude, level: 'risk', sources: ['Claude', 'golangci-lint'] },
-    ]);
+    const expected = {
+      ...claude,
+      level: 'risk',
+      sources: ['Claude', 'golangci-lint'],
+      merged: [{ sources: ['golangci-lint'], title: 'Title ci-1' }],
+    };
+    expect(mergeProblems([claude, annotation])).toEqual([expected]);
     // Order in the list does not change who gives the text and key.
-    expect(mergeProblems([annotation, claude])).toEqual([
-      { ...claude, level: 'risk', sources: ['Claude', 'golangci-lint'] },
-    ]);
+    expect(mergeProblems([annotation, claude])).toEqual([expected]);
   });
 
   it('a bot thread wins over Claude and the linter', () => {
@@ -236,6 +267,10 @@ describe('mergeProblems', () => {
       ...thread,
       level: 'bug',
       sources: ['CodeRabbit', 'Claude', 'golangci-lint'],
+      merged: [
+        { sources: ['Claude'], title: 'The fee is charged twice on retry.' },
+        { sources: ['golangci-lint'], title: 'Title ci-1' },
+      ],
     });
   });
 
@@ -253,7 +288,11 @@ describe('mergeProblems', () => {
     const claude = line('c', 'loans/repay.go', 45, { sources: ['Claude'] });
     const a = line('a', 'loans/repay.go', 47);
     expect(mergeProblems([thread, claude, a])).toEqual([
-      { ...thread, sources: ['CodeRabbit', 'Claude'] },
+      {
+        ...thread,
+        sources: ['CodeRabbit', 'Claude'],
+        merged: [{ sources: ['Claude'], title: 'Title c' }],
+      },
       a,
     ]);
   });

@@ -1,6 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import type { ProblemMark } from '../shared/api.js';
-import { LEVEL_LABEL, type Level, type PlacedProblem } from '../shared/problems.js';
+import {
+  LEVEL_LABEL,
+  type Level,
+  type MergedText,
+  type PlacedProblem,
+} from '../shared/problems.js';
 import { useProblemsContext } from './ProblemsContext.js';
 import { safeHref } from './safe-href.js';
 
@@ -23,6 +28,25 @@ export function ProblemSources({ sources }: { sources: string[] }) {
         </span>
       ))}
     </span>
+  );
+}
+
+/**
+ * What each source that merged into the problem said, in its own words: one small toggle per
+ * source, `What Claude said`, closed at first. Nothing when no problem merged into it.
+ */
+export function MergedTexts({ merged }: { merged: MergedText[] | undefined }) {
+  if (merged === undefined || merged.length === 0) return null;
+  return (
+    <div className="problem-merged">
+      {merged.map((m, i) => (
+        <details key={i}>
+          <summary>What {m.sources.join(' and ')} said</summary>
+          <p className="problem-merged-title">{m.title}</p>
+          {m.why !== undefined && <p className="muted">{m.why}</p>}
+        </details>
+      ))}
+    </div>
   );
 }
 
@@ -137,6 +161,7 @@ export function ProblemCard({ problem, onComment, onShowTest, readOnly = false }
         </span>
       </div>
       {problem.why !== undefined && <p className="problem-why muted">{problem.why}</p>}
+      <MergedTexts merged={problem.merged} />
       <div className="problem-foot">
         <ProblemSources sources={problem.sources} />
         {onShowTest && (

@@ -495,6 +495,7 @@ pre {
 
 .banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
@@ -505,8 +506,41 @@ pre {
   font-size: var(--font-size-small);
 }
 
-.banner span {
-  flex: 1;
+.banner > span:first-child {
+  flex: 1 1 12em;
+}
+
+/* Build tour and the switch for Claude's check, side by side; they wrap on narrow windows. */
+.build-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.claude-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+}
+
+/* In the banner, the switch keeps some room from the banner's right edge. */
+.banner > .claude-switch {
+  margin-right: var(--space-2);
+}
+
+.claude-switch label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+
+.claude-switch input {
+  margin: 0;
 }
 
 .build-panel p,
@@ -2463,6 +2497,60 @@ p.why {
   max-width: var(--prose-width);
   margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
+}
+
+/* Claude's check in the overview: a button, or a muted line while it runs. */
+.problem-claude {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.problem-claude p {
+  margin: 0;
+}
+
+/* On a narrow column the button's text wraps instead of running past the edge. */
+.problem-claude button {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+
+/* What each merged source said: small toggles under the reason, closed at first. */
+.problem-merged {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--font-size-small);
+}
+
+.problem-merged summary {
+  width: fit-content;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.problem-merged summary:hover {
+  color: var(--fg);
+}
+
+.problem-merged p {
+  max-width: var(--prose-width);
+  margin: var(--space-1) 0 0 var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.problem-merged-title {
+  font-weight: 600;
+}
+
+/* In a bot's thread, the thread's own gap spaces it. */
+.thread > .problem-merged {
+  margin-top: 0;
 }
 
 .problem-foot {

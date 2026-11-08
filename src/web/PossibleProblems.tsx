@@ -1,8 +1,10 @@
 import { useId, useMemo, type ReactNode } from 'react';
 import { LEVEL_ORDER, type Level, type PlacedProblem } from '../shared/problems.js';
+import type { ClaudeCheckStatus } from '../shared/api.js';
 import type { Tour } from '../shared/tour.js';
 import { homesInOrder, type Home } from './homes.js';
-import { LevelChip, ProblemMarks, ProblemSources } from './ProblemCard.js';
+import { Clock } from './BuildStatus.js';
+import { LevelChip, MergedTexts, ProblemMarks, ProblemSources } from './ProblemCard.js';
 import { useProblemsContext } from './ProblemsContext.js';
 import { safeHref } from './safe-href.js';
 
@@ -57,6 +59,70 @@ function headLine(p: PlacedProblem): VisitAt | undefined {
     : undefined;
 }
 
+/**
+ * The muted line under "No possible problems found." that says which sources were read. CI
+ * is left out when it could not be read; Claude's check is named when it ran, and said to be
+ * off when it is off and has not run.
+ */
+function sourcesLine(ciRead: boolean, claude: ClaudeCheckStatus | null): string {
+  const ran = claude?.state === 'done';
+  const read = [ciRead && 'CI checks', 'review bots', ran && "Claude's check"].filter(
+    (s): s is string => typeof s === 'string',
+  );
+  const list =
+    read.length === 1 ? read[0] : `${read.slice(0, -1).join(', ')} and ${read[read.length - 1]}`;
+  const off = claude !== null && !claude.enabled && claude.state === 'not-run';
+  return `Read: ${list}.${off ? " Claude's check is off for this repo." : ''}`;
+}
+
+/**
+ * Claude's check in the overview: a button to run it, a muted line while it runs, or why it
+ * failed. Nothing until its state is read.
+ */
+function ClaudeCheck({
+  claude,
+  error,
+  onStart,
+}: {
+  claude: ClaudeCheckStatus | null;
+  error: string | null;
+  onStart: () => void;
+}): ReactNode {
+  if (claude === null) return null;
+  return (
+    <div className="problem-claude">
+      {claude.state === 'running' ? (
+        <p className="muted">
+          {claude.startedAt !== undefined ? (
+            <>
+              Claude is looking for possible problems (
+              <Clock since={claude.startedAt} title="Time since Claude's check started" /> so far).
+            </>
+          ) : (
+            'Claude is looking for possible problems…'
+          )}
+        </p>
+      ) : (
+        <>
+          {claude.state === 'failed' && (
+            <p className="muted">Claude&apos;s check failed: {claude.error}</p>
+          )}
+          <button type="button" onClick={onStart}>
+            {claude.state === 'not-run'
+              ? 'Let Claude look for possible problems'
+              : "Run Claude's check again"}
+          </button>
+        </>
+      )}
+      {error !== null && (
+        <p className="error" role="status">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** A problem in no home, about a line or a file of the PR. */
 function isElsewhere(p: PlacedProblem): boolean {
   return p.homeId === null && (p.at.kind === 'line' || p.at.kind === 'file');
@@ -67,7 +133,8 @@ function isElsewhere(p: PlacedProblem): boolean {
  * stays, dimmed, at the end of its level.
  */
 export function PossibleProblems({ tour, onVisit, onShowLine }: Props): ReactNode {
-  const { problems, markOf, loading, pending, outdated, note } = useProblemsContext();
+  const { problems, markOf, loading, pending, outdated, note, claude, startClaude, claudeError } =
+    useProblemsContext();
   const head = useId();
   const elsewhereHead = useId();
   const homes = useMemo(() => new Map(homesInOrder(tour).map((h) => [h.id, h])), [tour]);
@@ -148,6 +215,7 @@ export function PossibleProblems({ tour, onVisit, onShowLine }: Props): ReactNod
           </span>
         </div>
         {p.why !== undefined && <p className="problem-why muted">{p.why}</p>}
+        <MergedTexts merged={p.merged} />
         <div className="problem-foot">
           {place}
           <ProblemSources sources={p.sources} />
@@ -165,10 +233,8 @@ export function PossibleProblems({ tour, onVisit, onShowLine }: Props): ReactNod
       {!shown && !loading && (
         <>
           <p>No possible problems found.</p>
-          {/* CI could not be read: only the review bots were. */}
-          <p className="muted">
-            {note === null ? 'Read: CI checks and review bots.' : 'Read: review bots.'}
-          </p>
+          {/* CI could not be read: only the review bots (and Claude) were. */}
+          <p className="muted">{sourcesLine(note === null, claude)}</p>
         </>
       )}
       {notes.map((n) => (
@@ -176,6 +242,7 @@ export function PossibleProblems({ tour, onVisit, onShowLine }: Props): ReactNod
           {n}
         </p>
       ))}
+      <ClaudeCheck claude={claude} error={claudeError} onStart={startClaude} />
       {placed.length > 0 && <ul className="problem-list">{placed.map(card)}</ul>}
       {elsewhere.length > 0 && (
         <section className="problem-elsewhere" aria-labelledby={elsewhereHead}>
