@@ -100,8 +100,10 @@ function claudeStatus(enabled: boolean, tour: Tour, job: Job | null): ClaudeChec
   }
   const check = tour.claudeCheck;
   // The job threw before it could store anything (the tour was gone, say): when it started
-  // after the stored check ran, its error is the latest word.
-  if (job?.state === 'failed' && (!check || (job.startedAt ?? '') > check.ranAt)) {
+  // after this tour was made and after the stored check ran, its error is the latest word.
+  // A job from before a rebuild says nothing about this tour.
+  const started = job?.startedAt ?? '';
+  if (job?.state === 'failed' && started > tour.createdAt && (!check || started > check.ranAt)) {
     return {
       enabled,
       state: 'failed',

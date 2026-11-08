@@ -316,6 +316,22 @@ describe('ClaudeChecker', () => {
     expect(store.getTour('acme/loans', 42)!.claudeCheck).toEqual(kept);
   });
 
+  it('good, failed, failed again: the good problems are still there', async () => {
+    store.saveTour(tourAt());
+    const { check } = checker([
+      answerWith([found()]),
+      () => ({ stdout: '', stderr: 'boom', code: 1 }),
+      () => ({ stdout: '', stderr: 'boom again', code: 1 }),
+    ]);
+
+    const good = await check.run('acme/loans', 42, noop, noop);
+    await check.run('acme/loans', 42, noop, noop);
+    const last = await check.run('acme/loans', 42, noop, noop);
+
+    expect(last).toEqual({ ...good, error: 'Claude failed to run: boom again' });
+    expect(store.getTour('acme/loans', 42)!.claudeCheck).toEqual(last);
+  });
+
   it('a failed run after a failed run keeps nothing more than the new error', async () => {
     store.saveTour({
       ...tourAt(),

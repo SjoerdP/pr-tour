@@ -507,6 +507,17 @@ describe("Overview: Claude's check", () => {
     expect(within(block()).getByRole('button', { name: "Run Claude's check again" })).toBeTruthy();
   });
 
+  it('failed with problems kept from the run before: says so', () => {
+    show({
+      problems: { claude: { enabled: true, state: 'failed', error: 'timed out', found: 2 } },
+    });
+    expect(
+      within(block()).getByText(
+        "Claude's check failed: timed out Showing the problems from the run before.",
+      ),
+    ).toBeTruthy();
+  });
+
   it('shows why the check could not be started', () => {
     show({
       problems: {

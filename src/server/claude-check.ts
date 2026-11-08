@@ -287,8 +287,8 @@ export class ClaudeChecker {
 
   /**
    * Store `check` on the tour, unless the stored tour is no longer the one Claude looked at.
-   * A failed check does not wipe a good earlier one: the earlier problems, count and time are
-   * kept, with the new error. Returns what was stored (or `check` when nothing was).
+   * A failed check does not wipe a good earlier one, even after more failed re-runs: the
+   * earlier problems, count and time are kept, with the new error. Returns what was stored (or `check` when nothing was).
    */
   private save(tour: Tour, check: ClaudeCheck, onLog: (line: string) => void): ClaudeCheck {
     const stored = this.deps.store.getTour(tour.repo, tour.pr);
@@ -297,8 +297,12 @@ export class ClaudeChecker {
       return check;
     }
     const earlier = stored.claudeCheck;
+    // The earlier check holds a good run's results when it had no error, or when it kept
+    // problems through an earlier failed re-run.
     const kept =
-      check.error !== undefined && earlier !== undefined && earlier.error === undefined
+      check.error !== undefined &&
+      earlier !== undefined &&
+      (earlier.error === undefined || earlier.problems.length > 0)
         ? { ...earlier, error: check.error }
         : check;
     this.deps.store.saveTour({ ...stored, claudeCheck: kept });

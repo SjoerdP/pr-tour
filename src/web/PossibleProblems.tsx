@@ -105,7 +105,11 @@ function ClaudeCheck({
       ) : (
         <>
           {claude.state === 'failed' && (
-            <p className="muted">Claude&apos;s check failed: {claude.error}</p>
+            <p className="muted">
+              Claude&apos;s check failed: {claude.error}
+              {/* A failed re-run keeps the problems of the good run before it. */}
+              {(claude.found ?? 0) > 0 && ' Showing the problems from the run before.'}
+            </p>
           )}
           <button type="button" onClick={onStart}>
             {claude.state === 'not-run'

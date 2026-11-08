@@ -1153,6 +1153,19 @@ describe('Claude check on /problems', () => {
     expect(body.problems).toContainEqual(CLAUDE_PROBLEM);
   });
 
+  it('GET problems ignores a job that threw before the tour was rebuilt', async () => {
+    captureErrorLog();
+    fakes.checker.run.mockRejectedValue(new TourBuildError('No tour is stored', 'details'));
+    fakes.store.saveTour(greetTour());
+    await api('/problems/claude', { method: 'POST' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A rebuild after the job: a new tour, with no check yet.
+    fakes.store.saveTour({ ...greetTour(), createdAt: '2999-01-01T00:00:00.000Z' });
+
+    const body = await json<ProblemsResponse>(await api('/problems'));
+    expect(body.claude.state).toBe('not-run');
+  });
+
   it('GET problems shows the stored check when it is newer than a job that threw', async () => {
     captureErrorLog();
     fakes.checker.run.mockRejectedValue(new TourBuildError('No tour is stored', 'details'));
