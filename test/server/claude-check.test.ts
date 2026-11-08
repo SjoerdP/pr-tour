@@ -378,7 +378,7 @@ describe('ClaudeChecker', () => {
     expect(store.getTour('acme/loans', 42)!.claudeCheck).toBeUndefined();
   });
 
-  it('does not throw when the check cannot be saved', async () => {
+  it('throws when the check cannot be saved, so the job fails and says so', async () => {
     store.saveTour(tourAt());
     const { check } = checker([answerWith([found()])]);
     store.saveTour = () => {
@@ -386,9 +386,9 @@ describe('ClaudeChecker', () => {
     };
     const log: string[] = [];
 
-    const result = await check.run('acme/loans', 42, (l) => log.push(l), noop);
-
-    expect(result.problems).toHaveLength(1);
+    await expect(check.run('acme/loans', 42, (l) => log.push(l), noop)).rejects.toThrow(
+      'disk full',
+    );
     expect(log).toContain("Claude's check could not be saved: disk full");
   });
 

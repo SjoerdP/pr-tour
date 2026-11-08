@@ -120,9 +120,15 @@ export function createApp(deps: AppDeps): Hono {
    * Start Claude's check of `repo#pr` as the job `<key>:check`; one job at a time. While one
    * runs, `queue: true` (a finished build: a new tour) makes one more check start when it ends;
    * `queue: false` (a request from the page) leaves the running check as the answer. The
-   * checker stores a failed check on the tour, so the job fails only when it could not run.
+   * checker stores a failed check on the tour, so the job fails only when it could not run or
+   * store its result. Returns whether a check started now.
    */
-  function startCheck(repo: string, pr: number, key: string, { queue }: { queue: boolean }): void {
+  function startCheck(
+    repo: string,
+    pr: number,
+    key: string,
+    { queue }: { queue: boolean },
+  ): boolean {
     const checkKey = `${key}:check`;
     const started = jobs.start(
       checkKey,
@@ -139,6 +145,7 @@ export function createApp(deps: AppDeps): Hono {
       },
     );
     if (!started && queue) waitingChecks.add(checkKey);
+    return started;
   }
 
   /** The repo's switch for Claude's check; off when the settings cannot be read. */
@@ -256,9 +263,14 @@ export function createApp(deps: AppDeps): Hono {
         throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
       }
       // Its own job: the build is done, and the check's result is a note, never a failed build.
-      if (claudeCheckOn(repo)) {
-        log("Starting Claude's check for possible problems");
-        startCheck(repo, pr, key, { queue: true });
+      // A running check (even one started by hand) drops its result as the tour changed, so
+      // one more check follows it.
+      if (claudeCheckOn(repo) || jobs.get(`${key}:check`)?.state === 'running') {
+        log(
+          startCheck(repo, pr, key, { queue: true })
+            ? "Starting Claude's check for possible problems"
+            : "Claude's check will start when the running one ends",
+        );
       }
     });
     return c.json({ job: jobs.get(key) }, 202);
@@ -315,7 +327,9 @@ export function createApp(deps: AppDeps): Hono {
     repos,
     readTour,
     requireTour,
-    startCheck: (repo, pr, key) => startCheck(repo, pr, key, { queue: false }),
+    startCheck: (repo, pr, key) => {
+      startCheck(repo, pr, key, { queue: false });
+    },
     claudeCheckOn,
     checkJob: (key) => jobs.get(`${key}:check`),
   });

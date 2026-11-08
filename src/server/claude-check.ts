@@ -240,9 +240,9 @@ export class ClaudeChecker {
   constructor(private readonly deps: ClaudeCheckerDeps) {}
 
   /**
-   * Check the stored tour of `repo#pr` at its own commits. Throws only when there is no tour.
-   * A failure is stored as a check with `error`. The result is not stored when the tour was
-   * rebuilt or replaced while Claude looked.
+   * Check the stored tour of `repo#pr` at its own commits. Throws only when there is no tour
+   * or the result cannot be stored. A failure is stored as a check with `error`. The result is
+   * not stored when the tour was rebuilt or replaced while Claude looked.
    */
   async run(
     repo: string,
@@ -279,9 +279,10 @@ export class ClaudeChecker {
     try {
       return this.save(tour, check, onLog);
     } catch (err) {
-      // A failed check never fails the job; nor does a check that cannot be stored.
+      // A failed check is stored and never fails the job. A check that cannot be stored does:
+      // the failed job is the only place left to say so.
       onLog(`Claude's check could not be saved: ${(err as Error).message}`);
-      return check;
+      throw err;
     }
   }
 

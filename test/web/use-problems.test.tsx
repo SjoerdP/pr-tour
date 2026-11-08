@@ -321,6 +321,61 @@ describe("useProblems and Claude's check", () => {
     );
   });
 
+  it("startClaude keeps the last result's numbers while it shows the check running", async () => {
+    get.mockResolvedValueOnce(
+      answer({
+        claude: {
+          enabled: true,
+          state: 'done',
+          ranAt: '2026-11-08T09:00:00Z',
+          ms: 9000,
+          found: 2,
+          dropped: 1,
+        },
+      }),
+    );
+    start.mockReturnValue(new Promise<void>(() => {}));
+    const { result } = renderHook(() => useProblems('acme/loans', 42, tour, []));
+    await waitFor(() => expect(result.current.claude?.state).toBe('done'));
+
+    act(() => result.current.startClaude());
+    expect(result.current.claude).toEqual({
+      enabled: true,
+      state: 'running',
+      startedAt: expect.any(String) as string,
+      ranAt: '2026-11-08T09:00:00Z',
+      ms: 9000,
+      found: 2,
+      dropped: 1,
+    });
+  });
+
+  it('startClaude after a failed check with no problems shows no numbers', async () => {
+    get.mockResolvedValueOnce(
+      answer({
+        claude: {
+          enabled: true,
+          state: 'failed',
+          ranAt: '2026-11-08T09:00:00Z',
+          ms: 9000,
+          found: 0,
+          dropped: 0,
+          error: 'timed out',
+        },
+      }),
+    );
+    start.mockReturnValue(new Promise<void>(() => {}));
+    const { result } = renderHook(() => useProblems('acme/loans', 42, tour, []));
+    await waitFor(() => expect(result.current.claude?.state).toBe('failed'));
+
+    act(() => result.current.startClaude());
+    expect(result.current.claude).toEqual({
+      enabled: true,
+      state: 'running',
+      startedAt: expect.any(String) as string,
+    });
+  });
+
   it('says when the check could not be started', async () => {
     get.mockResolvedValue(answer());
     start.mockRejectedValue(new Error('no tour'));

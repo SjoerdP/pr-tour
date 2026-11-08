@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ProblemMark, ProblemsResponse } from '../shared/api.js';
+import type { ClaudeCheckStatus, ProblemMark, ProblemsResponse } from '../shared/api.js';
 import {
   botLevel,
   botName,
@@ -20,6 +20,22 @@ const PENDING_POLL_MS = 60_000;
 
 /** How often the problems are read again while Claude's check runs. */
 const CLAUDE_POLL_MS = 10_000;
+
+/**
+ * The numbers of the last result, kept while the check runs again, as its problems are still
+ * listed. The server does the same; a failed check with no problems has nothing to keep.
+ */
+function kept(claude: ClaudeCheckStatus): Partial<ClaudeCheckStatus> {
+  const { ranAt, ms, found, dropped } = claude;
+  const keep = ranAt !== undefined && (claude.state === 'done' || (found ?? 0) > 0);
+  if (!keep) return {};
+  return {
+    ranAt,
+    ...(ms !== undefined && { ms }),
+    ...(found !== undefined && { found }),
+    ...(dropped !== undefined && { dropped }),
+  };
+}
 
 /** An open bot thread as a possible problem; resolved and outdated threads are none. */
 function botProblem(thread: ReviewThread): Problem | null {
@@ -186,7 +202,12 @@ export function useProblems(
   const claude = useMemo(
     () =>
       serverClaude !== null && startedAt !== null && serverClaude.state !== 'running'
-        ? { enabled: serverClaude.enabled, state: 'running' as const, startedAt }
+        ? {
+            enabled: serverClaude.enabled,
+            state: 'running' as const,
+            startedAt,
+            ...kept(serverClaude),
+          }
         : serverClaude,
     [serverClaude, startedAt],
   );

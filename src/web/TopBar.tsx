@@ -296,12 +296,14 @@ function SideFixes({ fixes }: { fixes: string[] }) {
 
 /**
  * One line on Claude's check once it ran: how many possible problems it found, in how long,
- * and how many it dropped as not in this PR; or why it failed. Null while it runs or before.
+ * and how many it dropped as not in this PR; or why it failed. While it runs again, the last
+ * result stays, as its problems are still listed. Null before it ran.
  */
 function claudeCheckText(claude: ClaudeCheckStatus | null): string | null {
   if (claude?.state === 'failed')
     return `Claude's check failed: ${claude.error ?? 'no reason given'}`;
-  if (claude?.state !== 'done') return null;
+  const rerun = claude?.state === 'running' && claude.ranAt !== undefined;
+  if (claude?.state !== 'done' && !rerun) return null;
   const found = claude.found ?? 0;
   const took = claude.ms !== undefined ? ` in ${durationText(claude.ms)}` : '';
   const dropped = claude.dropped ?? 0;

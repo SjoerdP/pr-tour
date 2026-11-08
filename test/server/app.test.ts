@@ -677,6 +677,42 @@ describe('POST /api/pr/:owner/:name/:pr/tour', () => {
     expect(fakes.jobs.get('acme/greet#7:check')?.state).toBe('running');
   });
 
+  it('a rebuild while a manual check runs starts one more check, even with the switch off', async () => {
+    fakes.store.saveTour(greetTour());
+    let endCheck = () => {};
+    fakes.checker.run.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          endCheck = () => resolve({ ranAt: '', ms: 0, problems: [], dropped: 0 });
+        }),
+    );
+
+    await api('/api/pr/acme/greet/7/problems/claude', { method: 'POST' });
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(1);
+    expect(fakes.jobs.get('acme/greet#7')?.log).toContain(
+      "Claude's check will start when the running one ends",
+    );
+
+    // The running check drops its result, as the tour changed: one more check runs for it.
+    endCheck();
+    await flush();
+    await flush();
+    expect(fakes.checker.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('the build log says when it starts the check', async () => {
+    fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });
+
+    await api('/api/pr/acme/greet/7/tour', { method: 'POST' });
+    await flush();
+
+    const log = fakes.jobs.get('acme/greet#7')?.log ?? [];
+    expect(log).toContain("Starting Claude's check for possible problems");
+    expect(log).not.toContain("Claude's check will start when the running one ends");
+  });
+
   it('several requests while a check runs start only one more check', async () => {
     fakes.store.saveTour(greetTour());
     fakes.store.setRepoSettings('acme/greet', { claudeCheck: true });

@@ -1950,6 +1950,40 @@ describe("TourView: Claude's check", () => {
     );
   });
 
+  it('About this PR keeps the last result while the check runs again', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({
+        enabled: true,
+        state: 'running',
+        startedAt: '2026-11-08T10:00:00Z',
+        ranAt: '2026-11-08T09:00:00Z',
+        found: 1,
+        dropped: 0,
+        ms: 45_000,
+      }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    expect((await within(about).findByText(/Claude's check found/)).textContent).toBe(
+      "Claude's check found 1 possible problem in 45 s.",
+    );
+    // The overview shows the running check, not a button.
+    await screen.findByText(/Claude is looking for possible problems/);
+    expect(screen.queryByRole('button', { name: "Run Claude's check again" })).toBeNull();
+  });
+
+  it('About this PR says nothing while the first check runs', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({ enabled: true, state: 'running', startedAt: '2026-11-08T10:00:00Z' }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    await screen.findByText(/Claude is looking for possible problems/);
+    expect(within(about).queryByText(/Claude's check/)).toBeNull();
+  });
+
   it('About this PR says why the check failed', async () => {
     getPr.mockResolvedValue(response());
     getProblems.mockResolvedValue(

@@ -76,6 +76,12 @@ const ProblemMarkBodySchema = z.object({
 /** How long CI results are kept while CI still runs; finished results are kept until restart. */
 const PENDING_CACHE_MS = 60_000;
 
+/**
+ * How long the PR's head is kept. The page reads the problems every 10 s while Claude's check
+ * runs, and each GitHub read is a `gh` call.
+ */
+const HEAD_CACHE_MS = 60_000;
+
 /** The check runs of one tour head, and when they were read. */
 type CachedRuns = { runs: CheckRunNode[]; pending: boolean; readAt: number };
 
@@ -95,10 +101,23 @@ function reason(err: unknown): string {
  * ran; else the result stored on the tour.
  */
 function claudeStatus(enabled: boolean, tour: Tour, job: Job | null): ClaudeCheckStatus {
-  if (job?.state === 'running') {
-    return { enabled, state: 'running', ...(job.startedAt ? { startedAt: job.startedAt } : {}) };
-  }
   const check = tour.claudeCheck;
+  if (job?.state === 'running') {
+    // A re-run: the stored problems are still listed, so their numbers stay with them. A
+    // failed check with no problems has nothing to keep.
+    const kept = check && (check.error === undefined || check.problems.length > 0);
+    return {
+      enabled,
+      state: 'running',
+      ...(job.startedAt ? { startedAt: job.startedAt } : {}),
+      ...(kept && {
+        ranAt: check.ranAt,
+        ms: check.ms,
+        found: check.problems.length,
+        dropped: check.dropped,
+      }),
+    };
+  }
   // The job threw before it could store anything (the tour was gone, say): when it started
   // after this tour was made and after the stored check ran, its error is the latest word.
   // A job from before a rebuild says nothing about this tour.
@@ -155,6 +174,8 @@ export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
    * differently. Failed reads are not kept, so the next read tries again.
    */
   const checkRunsCache = new Map<string, CachedRuns>();
+  /** The PR's head per `repo#pr`, and when it was read. Failed reads are not kept. */
+  const headCache = new Map<string, { headSha: string; readAt: number }>();
 
   /** The check runs of the tour's head commit, from the cache when still fresh. */
   async function tourCheckRuns(repo: string, key: string, tour: Tour): Promise<CachedRuns> {
@@ -190,11 +211,16 @@ export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
   }
 
   /** Whether the PR's head moved past the tour's; false when GitHub cannot say. */
-  async function isOutdated(repo: string, pr: number, tour: Tour): Promise<boolean> {
+  async function isOutdated(repo: string, pr: number, key: string, tour: Tour): Promise<boolean> {
+    const cached = headCache.get(key);
+    if (cached && Date.now() - cached.readAt < HEAD_CACHE_MS)
+      return cached.headSha !== tour.headSha;
     try {
-      return (await github.pr(repo, pr)).headSha !== tour.headSha;
+      const { headSha } = await github.pr(repo, pr);
+      headCache.set(key, { headSha, readAt: Date.now() });
+      return headSha !== tour.headSha;
     } catch (err) {
-      console.error(`Reading the head of ${repo}#${pr} failed: ${reason(err)}`);
+      console.error(`Reading the head of ${key} failed: ${reason(err)}`);
       return false;
     }
   }
@@ -326,7 +352,7 @@ export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
     const tour = requireTour(repo, pr);
     const [ci, outdated] = await Promise.all([
       tourProblems(repo, key, tour),
-      isOutdated(repo, pr, tour),
+      isOutdated(repo, pr, key, tour),
     ]);
     const body: ProblemsResponse = {
       // Claude's come from the stored tour on every read; only CI's are cached.

@@ -879,19 +879,55 @@ describe('GET /problems', () => {
   });
 
   it('says when the tour is outdated', async () => {
-    const current = await json<ProblemsResponse>(await api('/problems'));
-    expect(current.outdated).toBe(false);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const current = await json<ProblemsResponse>(await api('/problems'));
+      expect(current.outdated).toBe(false);
 
+      vi.advanceTimersByTime(61_000);
+      fakes.github.pr.mockResolvedValue(prSummary(OLD_HEAD));
+      const moved = await json<ProblemsResponse>(await api('/problems'));
+      expect(moved.outdated).toBe(true);
+
+      // Not knowing the PR's head is not a reason to fail.
+      vi.advanceTimersByTime(61_000);
+      captureErrorLog();
+      fakes.github.pr.mockRejectedValue(new GraphqlError('Something went wrong'));
+      const unknown = await api('/problems');
+      expect(unknown.status).toBe(200);
+      expect((await json<ProblemsResponse>(unknown)).outdated).toBe(false);
+
+      // The failure is not cached: the next read tries again.
+      fakes.github.pr.mockResolvedValue(prSummary(OLD_HEAD));
+      expect((await json<ProblemsResponse>(await api('/problems'))).outdated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caches the PR's head for 60 seconds", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await api('/problems');
+      await api('/problems');
+      expect(fakes.github.pr).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(61_000);
+      await api('/problems');
+      expect(fakes.github.pr).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a rebuilt tour is compared with the cached PR head at once', async () => {
     fakes.github.pr.mockResolvedValue(prSummary(OLD_HEAD));
-    const moved = await json<ProblemsResponse>(await api('/problems'));
-    expect(moved.outdated).toBe(true);
+    expect((await json<ProblemsResponse>(await api('/problems'))).outdated).toBe(true);
 
-    // Not knowing the PR's head is not a reason to fail.
-    captureErrorLog();
-    fakes.github.pr.mockRejectedValue(new GraphqlError('Something went wrong'));
-    const unknown = await api('/problems');
-    expect(unknown.status).toBe(200);
-    expect((await json<ProblemsResponse>(unknown)).outdated).toBe(false);
+    // Rebuilt for the PR's head: no new GitHub read is needed to know it is current.
+    fakes.store.saveTour({ ...greetTour(), headSha: OLD_HEAD });
+    expect((await json<ProblemsResponse>(await api('/problems'))).outdated).toBe(false);
+    expect(fakes.github.pr).toHaveBeenCalledTimes(1);
   });
 
   it('a GitHub failure is a note, not an error', async () => {
@@ -1097,12 +1133,20 @@ describe('Claude check on /problems', () => {
     expect(done.problems.map((p) => p.sources)).toEqual([['lint'], [CLAUDE_SOURCE]]);
     expect(done.problems[1]).toEqual(CLAUDE_PROBLEM);
 
-    // Running: the job's state wins over the stored result.
+    // Running: the job's state wins, and the stored result's numbers stay, as its problems
+    // are still listed.
     await api('/problems/claude', { method: 'POST' });
     const running = await json<ProblemsResponse>(await api('/problems'));
-    expect(running.claude.state).toBe('running');
-    expect(running.claude.enabled).toBe(true);
-    expect(typeof running.claude.startedAt).toBe('string');
+    expect(running.claude).toEqual({
+      enabled: true,
+      state: 'running',
+      startedAt: expect.any(String) as string,
+      ranAt: '2026-11-08T10:00:00.000Z',
+      ms: 61_000,
+      found: 1,
+      dropped: 2,
+    });
+    expect(running.problems.map((p) => p.sources)).toEqual([['lint'], [CLAUDE_SOURCE]]);
 
     // Failed.
     fakes.store.close();
@@ -1128,6 +1172,27 @@ describe('Claude check on /problems', () => {
       found: 0,
       dropped: 0,
       error: 'Claude took longer than 15 minutes',
+    });
+  });
+
+  it('a re-run after a failed check with no problems shows no numbers while it runs', async () => {
+    fakes.store.saveTour({
+      ...greetTour(),
+      claudeCheck: {
+        ranAt: '2026-11-08T10:00:00.000Z',
+        ms: 900_000,
+        problems: [],
+        dropped: 0,
+        error: 'Claude took longer than 15 minutes',
+      },
+    });
+    await api('/problems/claude', { method: 'POST' });
+
+    const running = await json<ProblemsResponse>(await api('/problems'));
+    expect(running.claude).toEqual({
+      enabled: false,
+      state: 'running',
+      startedAt: expect.any(String) as string,
     });
   });
 
