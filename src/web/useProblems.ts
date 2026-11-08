@@ -63,6 +63,8 @@ export function useProblems(
     key: string;
     answer: ProblemsResponse | null;
     failed: string | null;
+    /** After a failed read: the check's state from the last good read of this tour. */
+    claude?: ProblemsResponse['claude'] | null;
   } | null>(null);
   const [round, setRound] = useState(0);
   // Marks set here that the server may not have sent back yet; null: taken away.
@@ -93,7 +95,14 @@ export function useProblems(
       },
       (err: unknown) => {
         if (!live) return;
-        setRead({ key: tourKey, answer: null, failed: errorText(err) });
+        // One failed read does not lose the check: its last known state stays, and so does
+        // the 10 s poll while it runs.
+        setRead((prev) => ({
+          key: tourKey,
+          answer: null,
+          failed: errorText(err),
+          claude: prev?.key === tourKey ? (prev.answer?.claude ?? prev.claude ?? null) : null,
+        }));
         setStarting((s) => (s !== null && round >= s.round ? null : s));
       },
     );
@@ -106,7 +115,8 @@ export function useProblems(
   const answer = current?.answer ?? null;
   const pending = answer?.pending ?? false;
 
-  const claudeRunning = answer?.claude.state === 'running';
+  const serverClaude = answer?.claude ?? current?.claude ?? null;
+  const claudeRunning = serverClaude?.state === 'running';
   useEffect(() => {
     if (!pending && !claudeRunning) return;
     const timer = setTimeout(
@@ -172,7 +182,6 @@ export function useProblems(
       : (answer?.error ?? null);
   const error = failure?.text ?? null;
   const errorKey = failure?.key ?? null;
-  const serverClaude = answer?.claude ?? null;
   const startedAt = starting !== null && starting.key === tourKey ? starting.startedAt : null;
   const claude = useMemo(
     () =>

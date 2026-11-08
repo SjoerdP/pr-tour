@@ -277,22 +277,32 @@ export class ClaudeChecker {
       };
     }
     try {
-      this.save(tour, check, onLog);
+      return this.save(tour, check, onLog);
     } catch (err) {
       // A failed check never fails the job; nor does a check that cannot be stored.
       onLog(`Claude's check could not be saved: ${(err as Error).message}`);
+      return check;
     }
-    return check;
   }
 
-  /** Store `check` on the tour, unless the stored tour is no longer the one Claude looked at. */
-  private save(tour: Tour, check: ClaudeCheck, onLog: (line: string) => void): void {
+  /**
+   * Store `check` on the tour, unless the stored tour is no longer the one Claude looked at.
+   * A failed check does not wipe a good earlier one: the earlier problems, count and time are
+   * kept, with the new error. Returns what was stored (or `check` when nothing was).
+   */
+  private save(tour: Tour, check: ClaudeCheck, onLog: (line: string) => void): ClaudeCheck {
     const stored = this.deps.store.getTour(tour.repo, tour.pr);
     if (stored?.headSha !== tour.headSha || stored.createdAt !== tour.createdAt) {
       onLog('The tour changed while Claude looked; its result is not kept');
-      return;
+      return check;
     }
-    this.deps.store.saveTour({ ...stored, claudeCheck: check });
+    const earlier = stored.claudeCheck;
+    const kept =
+      check.error !== undefined && earlier !== undefined && earlier.error === undefined
+        ? { ...earlier, error: check.error }
+        : check;
+    this.deps.store.saveTour({ ...stored, claudeCheck: kept });
+    return kept;
   }
 
   private async look(

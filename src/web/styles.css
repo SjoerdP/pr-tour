@@ -2548,6 +2548,11 @@ p.why {
   font-weight: 600;
 }
 
+/* Two texts from one source: a little space between them. */
+.problem-merged-text + .problem-merged-text {
+  margin-top: var(--space-2);
+}
+
 /* In a bot's thread, the thread's own gap spaces it. */
 .thread > .problem-merged {
   margin-top: 0;

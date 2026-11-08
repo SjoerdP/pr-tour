@@ -90,12 +90,30 @@ function reason(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The state of Claude's check: the running job, else the result stored on the tour. */
+/**
+ * The state of Claude's check: the running job; else a job that threw after the stored check
+ * ran; else the result stored on the tour.
+ */
 function claudeStatus(enabled: boolean, tour: Tour, job: Job | null): ClaudeCheckStatus {
   if (job?.state === 'running') {
     return { enabled, state: 'running', ...(job.startedAt ? { startedAt: job.startedAt } : {}) };
   }
   const check = tour.claudeCheck;
+  // The job threw before it could store anything (the tour was gone, say): when it started
+  // after the stored check ran, its error is the latest word.
+  if (job?.state === 'failed' && (!check || (job.startedAt ?? '') > check.ranAt)) {
+    return {
+      enabled,
+      state: 'failed',
+      ...(check && {
+        ranAt: check.ranAt,
+        ms: check.ms,
+        found: check.problems.length,
+        dropped: check.dropped,
+      }),
+      error: job.error ?? "Claude's check failed.",
+    };
+  }
   if (!check) return { enabled, state: 'not-run' };
   return {
     enabled,

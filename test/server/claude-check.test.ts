@@ -290,6 +290,52 @@ describe('ClaudeChecker', () => {
     expect(store.getTour('acme/loans', 42)!.claudeCheck).toEqual(result);
   });
 
+  it('a failed re-run keeps the earlier problems, with the new error', async () => {
+    const earlier = {
+      ranAt: '2026-11-08T09:00:00.000Z',
+      ms: 61_000,
+      problems: [
+        {
+          key: 'claude|src/loans/repay.ts|0123456789abcdef|Balance can go below zero',
+          level: 'bug' as const,
+          title: 'Balance can go below zero',
+          why: 'Two requests at once both pass the check.',
+          sources: ['Claude'],
+          at: { kind: 'line' as const, file: 'src/loans/repay.ts', side: 'new' as const, line: 3 },
+        },
+      ],
+      dropped: 1,
+    };
+    store.saveTour({ ...tourAt(), claudeCheck: earlier });
+    const { check } = checker([() => ({ stdout: '', stderr: 'boom', code: 1 })]);
+
+    const result = await check.run('acme/loans', 42, noop, noop);
+
+    const kept = { ...earlier, error: 'Claude failed to run: boom' };
+    expect(result).toEqual(kept);
+    expect(store.getTour('acme/loans', 42)!.claudeCheck).toEqual(kept);
+  });
+
+  it('a failed run after a failed run keeps nothing more than the new error', async () => {
+    store.saveTour({
+      ...tourAt(),
+      claudeCheck: {
+        ranAt: '2026-11-08T09:00:00.000Z',
+        ms: 5,
+        problems: [],
+        dropped: 0,
+        error: 'old',
+      },
+    });
+    const { check } = checker([() => ({ stdout: '', stderr: 'boom', code: 1 })]);
+
+    const result = await check.run('acme/loans', 42, noop, noop);
+
+    expect(result.error).toBe('Claude failed to run: boom');
+    expect(result.ranAt).not.toBe('2026-11-08T09:00:00.000Z');
+    expect(store.getTour('acme/loans', 42)!.claudeCheck).toEqual(result);
+  });
+
   it('does not save onto a tour that was rebuilt meanwhile', async () => {
     store.saveTour(tourAt());
     const { check } = checker([answerWith([found()])], {

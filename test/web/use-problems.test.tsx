@@ -267,6 +267,32 @@ describe("useProblems and Claude's check", () => {
     expect(get).toHaveBeenCalledTimes(3);
   });
 
+  it('a failed read while the check runs keeps the check and keeps reading every 10 s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const running = answer({
+      claude: { enabled: true, state: 'running', startedAt: '2026-11-08T10:00:00Z' },
+    });
+    get.mockResolvedValueOnce(running);
+    get.mockRejectedValueOnce(new Error('server busy'));
+    get.mockResolvedValueOnce(answer({ claude: { enabled: true, state: 'done', found: 0 } }));
+    const { result } = renderHook(() => useProblems('acme/loans', 42, tour, []));
+    await waitFor(() => expect(result.current.claude?.state).toBe('running'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(result.current.note).toBe('Could not read possible problems: server busy'),
+    );
+    // The last good state of the check stays.
+    expect(result.current.claude?.state).toBe('running');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(get).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(result.current.claude?.state).toBe('done'));
+  });
+
   it('startClaude starts the check, shows it running at once and reads once more', async () => {
     get.mockResolvedValueOnce(answer());
     get.mockResolvedValueOnce(

@@ -685,6 +685,8 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
 function ClaudeCheckSwitch({ repo }: { repo: string }) {
   const [read, setRead] = useState<{ repo: string; on: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Each save gets a number: only the latest save's result counts.
+  const saves = useRef(0);
 
   useEffect(() => {
     let live = true;
@@ -707,9 +709,12 @@ function ClaudeCheckSwitch({ repo }: { repo: string }) {
   const on = read !== null && read.repo === repo && read.on;
 
   function change(next: boolean) {
+    const save = ++saves.current;
     setRead({ repo, on: next });
     setError(null);
     setRepoSettings(repo, { claudeCheck: next }).catch((err: unknown) => {
+      // A newer change was made meanwhile: it decides, not this older save.
+      if (save !== saves.current) return;
       setRead((now) => (now?.repo === repo ? { repo, on: !next } : now));
       setError(`Could not save the setting: ${errorText(err)}`);
     });

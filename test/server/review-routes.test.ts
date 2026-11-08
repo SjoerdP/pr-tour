@@ -1131,6 +1131,43 @@ describe('Claude check on /problems', () => {
     });
   });
 
+  it('GET problems reports a check job that threw as failed, when it is newer', async () => {
+    captureErrorLog();
+    fakes.store.saveTour({
+      ...greetTour(),
+      claudeCheck: {
+        ranAt: '2000-01-01T00:00:00.000Z',
+        ms: 61_000,
+        problems: [CLAUDE_PROBLEM],
+        dropped: 0,
+      },
+    });
+    fakes.checker.run.mockRejectedValue(new TourBuildError('No tour is stored', 'details'));
+
+    await api('/problems/claude', { method: 'POST' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const body = await json<ProblemsResponse>(await api('/problems'));
+    expect(body.claude).toMatchObject({ state: 'failed', error: 'No tour is stored' });
+    // The earlier problems still show.
+    expect(body.problems).toContainEqual(CLAUDE_PROBLEM);
+  });
+
+  it('GET problems shows the stored check when it is newer than a job that threw', async () => {
+    captureErrorLog();
+    fakes.checker.run.mockRejectedValue(new TourBuildError('No tour is stored', 'details'));
+    fakes.store.saveTour(greetTour());
+    await api('/problems/claude', { method: 'POST' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fakes.store.saveTour({
+      ...greetTour(),
+      claudeCheck: { ranAt: '2999-01-01T00:00:00.000Z', ms: 1, problems: [], dropped: 0 },
+    });
+
+    const body = await json<ProblemsResponse>(await api('/problems'));
+    expect(body.claude.state).toBe('done');
+  });
+
   it('GET problems says the check is off for the repo', async () => {
     fakes.store.saveTour(greetTour());
 

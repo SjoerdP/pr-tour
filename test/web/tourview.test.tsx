@@ -1894,6 +1894,30 @@ describe("TourView: Claude's check", () => {
     expect(box.checked).toBe(false);
   });
 
+  it('an older failed save does not undo a newer one that worked', async () => {
+    getPr.mockResolvedValue(response({ tour: null }));
+    let failFirst: (err: Error) => void = () => {};
+    setRepoSettings
+      .mockReturnValueOnce(new Promise((_, reject) => (failFirst = reject)))
+      .mockResolvedValueOnce(undefined);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await screen.findByRole('button', { name: 'Build tour' });
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: SWITCH });
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    fireEvent.click(box); // on: its save hangs
+    fireEvent.click(box); // off: saved
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      failFirst(new Error('disk full'));
+      await Promise.resolve();
+    });
+    expect(box.checked).toBe(false);
+    expect(screen.queryByText(/Could not save the setting/)).toBeNull();
+  });
+
   function problemsWith(claude: ProblemsResponse['claude']): ProblemsResponse {
     return { problems: [], marks: {}, pending: false, outdated: false, error: null, claude };
   }

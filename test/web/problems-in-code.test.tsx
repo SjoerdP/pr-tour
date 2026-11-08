@@ -523,6 +523,27 @@ describe('ProblemCard', () => {
     expect(within(details).getByText('err is unused.')).toBeTruthy();
   });
 
+  it('one toggle per source, with each of its texts inside', () => {
+    const merged = problem('claude|fee', 'risk', line(PATH, 5), 'F1.S1', {
+      sources: ['Claude', 'golangci-lint'],
+      merged: [
+        { sources: ['golangci-lint'], title: 'errcheck', why: 'err is not checked.' },
+        { sources: ['golangci-lint'], title: 'ineffassign' },
+      ],
+    });
+    render(
+      <WithProblems value={{ problems: [merged] }}>
+        <ProblemCard problem={merged} />
+      </WithProblems>,
+    );
+    const toggles = screen.getAllByText('What golangci-lint said');
+    expect(toggles).toHaveLength(1);
+    const details = toggles[0]!.closest('details')!;
+    expect(within(details).getByText('errcheck')).toBeTruthy();
+    expect(within(details).getByText('err is not checked.')).toBeTruthy();
+    expect(within(details).getByText('ineffassign')).toBeTruthy();
+  });
+
   it('shows no toggle when nothing merged', () => {
     const plain = problem('claude|fee', 'risk', line(PATH, 5), 'F1.S1', { sources: ['Claude'] });
     render(
