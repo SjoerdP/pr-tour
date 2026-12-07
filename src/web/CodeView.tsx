@@ -24,6 +24,7 @@ import {
   callMatches,
   draftRows,
   focusRows,
+  heldRows,
   problemRows,
   rowOf,
   rowOwners,
@@ -217,8 +218,16 @@ function FileCode({
     [tour, rows, file.path, file.oldPath],
   );
   const sinceAt = useMemo(
-    () => sinceClasses(rows, owners, homeId, since, file.path),
-    [rows, owners, homeId, since, file.path],
+    () =>
+      since
+        ? sinceClasses(
+            rows,
+            heldRows(tour, homeId, rows, file.path, file.oldPath),
+            since,
+            file.path,
+          )
+        : [],
+    [tour, rows, homeId, since, file.path, file.oldPath],
   );
   const calls = useMemo(() => stepCalls(tour, homeId, file.path), [tour, homeId, file.path]);
   const marksAt = useMemo(() => stepMarks(tour, homeId, file.path), [tour, homeId, file.path]);
@@ -650,23 +659,21 @@ function FileCode({
 type SinceClass = 'code-new-since' | 'code-old-since';
 
 /**
- * The since-review class of each row: `code-new-since` for an added or deleted row of
- * `homeId` that is new since the last review, `code-old-since` for its other changed rows.
- * Context rows and rows of other homes get none; so does every row without `since`.
+ * The since-review class of each row: `code-new-since` for an added or deleted row the home
+ * holds (`held`) that is new since the last review, `code-old-since` for its other changed
+ * rows. Context rows and rows the home does not hold get none.
  */
 function sinceClasses(
   rows: Row[],
-  owners: Array<Owner | undefined>,
-  homeId: string,
-  since: HomeSince | undefined,
+  held: boolean[],
+  since: HomeSince,
   path: string,
 ): Array<SinceClass | undefined> {
-  if (!since) return [];
   const lines = since.files[path];
   const added = new Set(lines?.added);
   const deleted = new Set(lines?.deleted);
   return rows.map((row, i) => {
-    if (row.kind === 'ctx' || owners[i]?.id !== homeId) return undefined;
+    if (!held[i]) return undefined;
     const isNew =
       row.kind === 'add'
         ? row.newNo !== undefined && added.has(row.newNo)

@@ -777,6 +777,30 @@ describe('new since the last review', () => {
     expect(document.querySelector('.code-new-since')).toBeNull();
   });
 
+  it('marks a new row of the home shown, also when an earlier home holds it too', async () => {
+    const tour = serveThree();
+    // A second flow whose step holds the same lines: the first flow's step is the row's owner.
+    const shared = { ...tour.flows[0]!.steps[0]!, id: 'F2.S1', title: 'Repay early' };
+    tour.flows.push({ ...tour.flows[0]!, id: 'F2', title: 'Repay early', steps: [shared] });
+    renderView({ tour, homeId: 'F2.S1', focus: { start: 17, end: 42 }, since: SINCE });
+    await screen.findByText('new forty-two');
+
+    expect(rowOf('new forty-two').classList).toContain('code-new-since');
+    expect(rowOf('old seventeen').classList).toContain('code-new-since');
+    expect(rowOf('new seventeen').classList).toContain('code-old-since');
+    expect(rowOf('new five').classList).not.toContain('code-old-since');
+  });
+
+  it('a whole-file range holds every changed row of the file', async () => {
+    const tour = serveThree();
+    tour.flows[0]!.steps[0]!.homes = [{ file: 'src/repay.ts', whole: true }];
+    renderView({ tour, focus: { start: 17, end: 42 }, since: SINCE });
+    await screen.findByText('new forty-two');
+
+    expect(rowOf('new forty-two').classList).toContain('code-new-since');
+    expect(rowOf('new five').classList).toContain('code-old-since');
+  });
+
   it('a peek marks the new rows of its step', async () => {
     const tour = serveThree();
     render(
