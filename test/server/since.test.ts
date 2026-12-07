@@ -67,7 +67,9 @@ function step(id: string, startLine: number, endLine: number): Step {
   };
 }
 
-function tour(parts: { foundations?: Foundation[]; items?: OtherItem[] } = {}): Tour {
+function tour(
+  parts: { foundations?: Foundation[]; items?: OtherItem[]; steps?: Step[] } = {},
+): Tour {
   return {
     repo: 'acme/loans',
     pr: 7,
@@ -82,7 +84,7 @@ function tour(parts: { foundations?: Foundation[]; items?: OtherItem[] } = {}): 
         id: 'F1',
         title: 'Repay',
         entry: { kind: 'http', label: 'POST /repay' },
-        steps: [step('F1.S1', 1, 20), step('F1.S2', 30, 50)],
+        steps: parts.steps ?? [step('F1.S1', 1, 20), step('F1.S2', 30, 50)],
       },
     ],
     other: [{ kind: 'refactor', title: 'Other', summary: 's', items: parts.items ?? [] }],
@@ -101,7 +103,7 @@ describe('compareSince', () => {
     const newPr = diff(changed(REPAY, hunk(40, 40, [' l40', '+a := 1', '+b := 2', ' l41'])));
     const between = diff(changed(REPAY, hunk(41, 41, [' a := 1', '+b := 2', ' l41'])));
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S2': { added: [42], deleted: [], undone: 0 } },
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [42], deleted: [] } }, undone: 0 } },
       undoneElsewhere: 0,
     });
   });
@@ -117,7 +119,7 @@ describe('compareSince', () => {
     );
     const between = diff(changed(REPAY, hunk(9, 9, [' l9', '+n := 0', ' l10'])));
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S1': { added: [10], deleted: [], undone: 0 } },
+      homes: { 'F1.S1': { files: { [REPAY]: { added: [10], deleted: [] } }, undone: 0 } },
       undoneElsewhere: 0,
     });
   });
@@ -134,7 +136,7 @@ describe('compareSince', () => {
       ),
     );
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S2': { added: [43], deleted: [], undone: 0 } },
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [43], deleted: [] } }, undone: 0 } },
       undoneElsewhere: 0,
     });
   });
@@ -166,7 +168,9 @@ describe('compareSince', () => {
     const between = diff(added('loans/fee.go', fee));
     const t = tour({ items: [item('O1.I1', [lines('loans/fee.go', 'new', 1, 3)])] });
     expect(compareSince(t, oldPr, newPr, between)).toEqual({
-      homes: { 'O1.I1': { added: [1, 2, 3], deleted: [], undone: 0 } },
+      homes: {
+        'O1.I1': { files: { 'loans/fee.go': { added: [1, 2, 3], deleted: [] } }, undone: 0 },
+      },
       undoneElsewhere: 0,
     });
   });
@@ -178,7 +182,7 @@ describe('compareSince', () => {
     );
     const between = diff(changed(REPAY, hunk(43, 43, [' l42', '-return err', ' l44'])));
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S2': { added: [], deleted: [43], undone: 0 } },
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [], deleted: [43] } }, undone: 0 } },
       undoneElsewhere: 0,
     });
   });
@@ -201,18 +205,80 @@ describe('compareSince', () => {
     );
     const between = diff(changed(REPAY, hunk(41, 41, [' l43', '-return nil', ' l45'])));
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S2': { added: [], deleted: [44], undone: 0 } },
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [], deleted: [44] } }, undone: 0 } },
       undoneElsewhere: 0,
     });
   });
 
   it('undone line inside a step', () => {
-    // `c` was the step's last line (50). A removed line maps to its hunk's `newStart`: 49.
+    // `c` was the step's last line (50). A removed line maps to the head line after it: 50.
     const oldPr = diff(changed(REPAY, hunk(49, 49, [' l49', '+c := 3', ' l50'])));
     const newPr: FileDiff[] = [];
     const between = diff(changed(REPAY, hunk(49, 49, [' l49', '-c := 3', ' l50'])));
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S2': { added: [], deleted: [], undone: 1 } },
+      homes: { 'F1.S2': { files: {}, undone: 1 } },
+      undoneElsewhere: 0,
+    });
+  });
+
+  it('undone line at the top edge of a step lands on that step', () => {
+    // The 3 context lines above `c` belong to S1; `c` was S2's first line.
+    const t = tour({ steps: [step('F1.S1', 1, 29), step('F1.S2', 30, 50)] });
+    const oldPr = diff(changed(REPAY, hunk(29, 30, ['+c := 3'])));
+    const between = diff(
+      changed(REPAY, hunk(27, 27, [' l27', ' l28', ' l29', '-c := 3', ' l30', ' l31', ' l32'])),
+    );
+    expect(compareSince(t, oldPr, [], between)).toEqual({
+      homes: { 'F1.S2': { files: {}, undone: 1 } },
+      undoneElsewhere: 0,
+    });
+    // With no line after it in the hunk, it lands on the line just after the hunk.
+    const atEnd = diff(changed(REPAY, hunk(27, 27, [' l27', ' l28', ' l29', '-c := 3'])));
+    expect(compareSince(t, oldPr, [], atEnd)).toEqual({
+      homes: { 'F1.S2': { files: {}, undone: 1 } },
+      undoneElsewhere: 0,
+    });
+  });
+
+  it('a home with ranges in two files keeps the lines per file', () => {
+    const fee = ['package loans', 'func Fee() int {', '}'];
+    const oldPr = diff(changed(REPAY, hunk(40, 40, [' l40', '+a := 1', ' l41'])));
+    const newPr = diff(
+      added('loans/fee.go', fee),
+      changed(REPAY, hunk(40, 40, [' l40', '+a := 1', '+b := 2', ' l41', '-return err', ' l43'])),
+    );
+    const between = diff(
+      added('loans/fee.go', fee),
+      changed(REPAY, hunk(41, 41, [' a := 1', '+b := 2', ' l41', '-return err', ' l43'])),
+    );
+    const t = tour({
+      steps: [],
+      foundations: [
+        {
+          id: 'D1',
+          kind: 'model',
+          title: 'Fees',
+          file: 'loans/fee.go',
+          why: 'w',
+          risk: 'skim',
+          homes: [
+            lines('loans/fee.go', 'new', 1, 3),
+            lines(REPAY, 'new', 40, 45),
+            lines(REPAY, 'old', 40, 45),
+          ],
+        },
+      ],
+    });
+    expect(compareSince(t, oldPr, newPr, between)).toEqual({
+      homes: {
+        D1: {
+          files: {
+            'loans/fee.go': { added: [1, 2, 3], deleted: [] },
+            [REPAY]: { added: [42], deleted: [42] },
+          },
+          undone: 0,
+        },
+      },
       undoneElsewhere: 0,
     });
   });
@@ -246,8 +312,8 @@ describe('compareSince', () => {
     const t = tour({ items: [item('O1.I1', [lines(REPAY, 'new', 62, 63)])] });
     expect(compareSince(t, oldPr, diff(now), diff(now))).toEqual({
       homes: {
-        'F1.S1': { added: [1, 2], deleted: [], undone: 0 },
-        'O1.I1': { added: [], deleted: [], undone: 1 },
+        'F1.S1': { files: { [REPAY]: { added: [1, 2], deleted: [] } }, undone: 0 },
+        'O1.I1': { files: {}, undone: 1 },
       },
       undoneElsewhere: 1,
     });
@@ -280,7 +346,7 @@ describe('compareSince', () => {
     ].join('\n');
     const t = tour({ items: [item('O1.I1', [{ file: 'logo.png', whole: true }])] });
     expect(compareSince(t, parseDiff(binary), parseDiff(binary), parseDiff(binary))).toEqual({
-      homes: { 'O1.I1': { added: [], deleted: [], undone: 0 } },
+      homes: { 'O1.I1': { files: {}, undone: 0 } },
       undoneElsewhere: 0,
     });
     // Not changed since the review: not listed.

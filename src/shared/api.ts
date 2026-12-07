@@ -91,10 +91,8 @@ export type ReviewPoint = {
 
 /** The lines of one home that are new since the review point. */
 export type HomeSince = {
-  /** Head line numbers of added lines that are new. */
-  added: number[];
-  /** Base line numbers of deleted lines that are new. */
-  deleted: number[];
+  /** By head path (`FileDiff.path`): the head lines of new added lines and the base lines of new deleted lines. */
+  files: Record<string, { added: number[]; deleted: number[] }>;
   /** Lines changed at the review point that this PR no longer changes, placed on this home. */
   undone: number;
 };

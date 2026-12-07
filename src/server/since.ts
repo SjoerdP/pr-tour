@@ -11,6 +11,10 @@ type Owner = { homes: Range[]; step?: Step };
  * `oldPr` is the PR diff at the review point, `newPr` the tour's diff, and `between` the
  * diff from the point's head to the tour's head. A home owns exactly the changed lines
  * `contains` gives it, as for its hash. Pure: no git, no store.
+ *
+ * Known limits: an undone line is placed only by a step's line span or a `new`-side range,
+ * never by a `whole` range. A file without hunks that the PR no longer changes is not
+ * counted as undone: it has no lines.
  */
 export function compareSince(
   tour: Tour,
@@ -20,7 +24,7 @@ export function compareSince(
 ): { homes: Record<string, HomeSince>; undoneElsewhere: number } {
   const owners = ownersInOrder(tour);
   const homes: Record<string, HomeSince> = {};
-  const home = (id: string): HomeSince => (homes[id] ??= { added: [], deleted: [], undone: 0 });
+  const home = (id: string): HomeSince => (homes[id] ??= { files: {}, undone: 0 });
   let undoneElsewhere = 0;
 
   // New lines of the tour's diff.
@@ -39,8 +43,10 @@ export function compareSince(
       for (const [id, owner] of owners) {
         if (!owner.homes.some((r) => contains(r, change, file))) continue;
         const h = home(id);
-        if (change.kind === 'add') h.added.push(change.line);
-        else if (change.kind === 'del') h.deleted.push(change.line);
+        if (change.kind === 'file') continue;
+        const lines = (h.files[file.path] ??= { added: [], deleted: [] });
+        if (change.kind === 'add') lines.added.push(change.line);
+        else lines.deleted.push(change.line);
       }
     }
   }
@@ -67,8 +73,10 @@ export function compareSince(
   }
 
   for (const h of Object.values(homes)) {
-    h.added = sortedUnique(h.added);
-    h.deleted = sortedUnique(h.deleted);
+    for (const lines of Object.values(h.files)) {
+      lines.added = sortedUnique(lines.added);
+      lines.deleted = sortedUnique(lines.deleted);
+    }
   }
   return { homes, undoneElsewhere };
 }
@@ -105,8 +113,9 @@ function homeAt(owners: [string, Owner][], file: string, line: number): string |
 
 /**
  * Where line `line` of the review point's head is in the tour's head, by `between`'s diff
- * of the file. A line removed inside a hunk maps to that hunk's `newStart`. `null` when the
- * file is gone at the tour's head.
+ * of the file. A line removed inside a hunk maps to the head line that follows it: the next
+ * context or added line in the hunk, else the line just after the hunk. `null` when the file
+ * is gone at the tour's head.
  */
 function headLine(line: number, since: FileDiff | undefined): number | null {
   if (!since) return line;
@@ -116,8 +125,10 @@ function headLine(line: number, since: FileDiff | undefined): number | null {
     // A hunk without old lines inserts after `oldStart`, so that line itself stays put.
     if (h.oldLines === 0 ? line <= h.oldStart : line < h.oldStart) break;
     if (line < h.oldStart + h.oldLines) {
-      const kept = h.lines.find((l) => l.kind === 'ctx' && l.oldNo === line);
-      return kept?.newNo ?? h.newStart;
+      const at = h.lines.findIndex((l) => l.kind !== 'add' && l.oldNo === line);
+      const next = at < 0 ? undefined : h.lines.slice(at).find((l) => l.kind !== 'del');
+      // With no new lines, `newStart` is the head line before the hunk.
+      return next?.newNo ?? (h.newLines === 0 ? h.newStart + 1 : h.newStart + h.newLines);
     }
     shift += h.newLines - h.oldLines;
   }
