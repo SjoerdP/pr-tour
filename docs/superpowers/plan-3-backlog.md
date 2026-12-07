@@ -217,7 +217,7 @@ These can wait. They came from the final review of the feature.
 - Going back to the place the tour opened on counts as not moved.
 - An answer with no changed homes hides the `undoneElsewhere` note.
 - The undone text is written twice, in `StepPane` and in `Overview`.
-- `/since` while a Claude follow call runs is not tested.
+- Following a call into other code while the mode is on is not tested.
 - An old `markReviewed` result can show "Saved" for a new tour.
 - The "Saved" and "Sent" notices can show at the same time.
 - Submit is not disabled during a save.
