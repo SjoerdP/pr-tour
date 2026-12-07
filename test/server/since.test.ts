@@ -229,8 +229,67 @@ describe('compareSince', () => {
       ),
     );
     const between = diff(changed(REPAY, hunk(41, 41, [' l43', '-return nil', ' l45'])));
+    // A third copy is deleted now; which one is new is unknown, so all three are new.
     expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
-      homes: { 'F1.S2': { files: { [REPAY]: { added: [], deleted: [44] } }, undone: 0 } },
+      homes: {
+        'F1.S2': { files: { [REPAY]: { added: [], deleted: [32, 36, 44] } }, undone: 0 },
+      },
+      undoneElsewhere: 0,
+    });
+  });
+
+  it('a deleted text the PR now deletes more often marks every copy new', () => {
+    // The review saw `check()` deleted at old line 40 (S2). The PR now also deletes a
+    // `check()` at old line 5 (S1). Which copy is the new one is unknown, so both are new.
+    const oldPr = diff(changed(REPAY, hunk(39, 39, [' l39', '-check()', ' l41'])));
+    const newPr = diff(
+      changed(
+        REPAY,
+        hunk(4, 4, [' l4', '-check()', ' l6']),
+        hunk(39, 38, [' l39', '-check()', ' l41']),
+      ),
+    );
+    const between = diff(changed(REPAY, hunk(4, 4, [' l4', '-check()', ' l6'])));
+    expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
+      homes: {
+        'F1.S1': { files: { [REPAY]: { added: [], deleted: [5] } }, undone: 0 },
+        'F1.S2': { files: { [REPAY]: { added: [], deleted: [40] } }, undone: 0 },
+      },
+      undoneElsewhere: 0,
+    });
+  });
+
+  it('an added line the PR did not add at the review is new, even when the heads agree', () => {
+    // The base moved: the PR now adds `kept()`, which it did not add before, while both heads
+    // hold it. `between` is empty, so only the old PR's added lines can tell.
+    const oldPr = diff(changed(REPAY, hunk(4, 4, [' l4', '+old()', ' l5'])));
+    const newPr = diff(
+      changed(
+        REPAY,
+        hunk(4, 4, [' l4', '+old()', ' l5']),
+        hunk(39, 40, [' l39', '+kept()', ' l40']),
+      ),
+    );
+    expect(compareSince(tour(), oldPr, newPr, [])).toEqual({
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [41], deleted: [] } }, undone: 0 } },
+      undoneElsewhere: 0,
+    });
+  });
+
+  it('an added text the PR now adds more often than at the review marks every copy new', () => {
+    const oldPr = diff(changed(REPAY, hunk(4, 4, [' l4', '+log()', ' l5'])));
+    const newPr = diff(
+      changed(
+        REPAY,
+        hunk(4, 4, [' l4', '+log()', ' l5']),
+        hunk(39, 40, [' l39', '+log()', ' l40']),
+      ),
+    );
+    expect(compareSince(tour(), oldPr, newPr, [])).toEqual({
+      homes: {
+        'F1.S1': { files: { [REPAY]: { added: [5], deleted: [] } }, undone: 0 },
+        'F1.S2': { files: { [REPAY]: { added: [41], deleted: [] } }, undone: 0 },
+      },
       undoneElsewhere: 0,
     });
   });

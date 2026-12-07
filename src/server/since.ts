@@ -27,17 +27,26 @@ export function compareSince(
   const home = (id: string): HomeSince => (homes[id] ??= { files: {}, undone: 0 });
   let undoneElsewhere = 0;
 
-  // New lines of the tour's diff.
+  // New lines of the tour's diff. A `+` line is old only when `between` does not add it and
+  // the PR added it at the review point too; a `-` line only when the PR deleted it then.
+  // When a file now has more copies of a text than at the review point, which copy is new
+  // is unknown, so every copy of it is new.
   const oldDeleted = deletedTexts(oldPr);
+  const newDeleted = deletedTexts(newPr);
+  const oldAdded = addedTextsAtHead(oldPr, between);
   for (const file of newPr) {
     const since = between.find((f) => f.path === file.path);
     const addedSince = since ? addedOrSlid(since) : new Set<number>();
+    const maybeOld = countTexts(addedLines(file).filter((c) => !addedSince.has(c.line)));
+    const wasAdded = oldAdded.get(file.path) ?? new Map<string, number>();
     for (const change of lineChanges([file])) {
       const isNew =
         change.kind === 'add'
-          ? addedSince.has(change.line)
+          ? addedSince.has(change.line) ||
+            (maybeOld.get(change.text) ?? 0) > (wasAdded.get(change.text) ?? 0)
           : change.kind === 'del'
-            ? !take(oldDeleted, change.file, change.text)
+            ? count(newDeleted, change.file, change.text) >
+              count(oldDeleted, change.file, change.text)
             : since !== undefined;
       if (!isNew) continue;
       for (const [id, owner] of owners) {
@@ -67,7 +76,6 @@ export function compareSince(
   }
 
   // Deleted lines at the review point that the PR no longer deletes have no head line.
-  const newDeleted = deletedTexts(newPr);
   for (const change of lineChanges(oldPr)) {
     if (change.kind === 'del' && !take(newDeleted, change.file, change.text)) undoneElsewhere++;
   }
@@ -190,6 +198,29 @@ function deletedTexts(files: FileDiff[]): Map<string, Map<string, number>> {
     out.set(change.file, counts);
   }
   return out;
+}
+
+/**
+ * The texts the review point's PR adds, with their counts, by the tour's head path: a file
+ * renamed between the two heads counts under its new path.
+ */
+function addedTextsAtHead(
+  oldPr: FileDiff[],
+  between: FileDiff[],
+): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const file of oldPr) {
+    const headPath = between.find((f) => f.oldPath === file.path)?.path ?? file.path;
+    const counts = out.get(headPath) ?? new Map<string, number>();
+    for (const c of addedLines(file)) counts.set(c.text, (counts.get(c.text) ?? 0) + 1);
+    out.set(headPath, counts);
+  }
+  return out;
+}
+
+/** How often `text` is in `file` in `byFile`. */
+function count(byFile: Map<string, Map<string, number>>, file: string, text: string): number {
+  return byFile.get(file)?.get(text) ?? 0;
 }
 
 function countTexts(changes: LineChange[]): Map<string, number> {
