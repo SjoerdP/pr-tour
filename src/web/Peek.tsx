@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import type { HomeSince } from '../shared/api.js';
 import type { Flow, Tour } from '../shared/tour.js';
 import type { Reveal } from './code-lines.js';
 import { CodeView } from './CodeView.js';
@@ -31,6 +32,8 @@ type Props = {
   onClose: () => void;
   /** The title's heading level: 5 under an overview card's h4. */
   headingLevel?: 3 | 5;
+  /** What is new in a step since the last review, to mark in its code (see CodeView). */
+  sinceOf?: (stepId: string) => HomeSince | undefined;
 };
 
 /**
@@ -53,6 +56,7 @@ export function Peek({
   onOpenInTour,
   onClose,
   headingLevel = 3,
+  sinceOf,
 }: Props): ReactNode {
   const index = flow.steps.findIndex((s) => s.id === stepId);
   const step = flow.steps[index];
@@ -75,6 +79,7 @@ export function Peek({
   const changes = step.homes.length;
   const nextId = flow.steps[index + 1]?.id;
   const inFlow = (id: string) => flow.steps.some((s) => s.id === id);
+  const since = sinceOf?.(step.id);
 
   return (
     <section className="peek" aria-labelledby={`peek-title-${step.id}`}>
@@ -154,6 +159,7 @@ export function Peek({
           review={review}
           readOnly
           keys={keys}
+          {...(since && { since })}
         />
       </div>
     </section>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { HomeSince } from '../shared/api.js';
 import type { PlacedProblem } from '../shared/problems.js';
 import { getRepoSettings, setRepoSettings } from './api.js';
 import { BuildStatus } from './BuildStatus.js';
@@ -482,8 +483,15 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
               : {}),
   });
 
+  /** What is new in a home since the last review: only with "Only changes" on, for a changed home. */
+  function sinceOf(homeId: string): HomeSince | undefined {
+    const answer = since.since;
+    if (!since.on || answer?.state !== 'ready' || !Object.hasOwn(answer.homes, homeId)) return;
+    return answer.homes[homeId];
+  }
+  const currentSince = current === null ? undefined : sinceOf(current);
   // What every peek needs that is not about the step. Marking a step seen moves nothing.
-  const peekProps = { repo, pr, review, isSeen, onMarkSeen: markLeft };
+  const peekProps = { repo, pr, review, isSeen, onMarkSeen: markLeft, sinceOf };
   // The map panel on screen, or the one a visit goes back to (hidden meanwhile).
   const panelFlow = mapShown
     ? mapFlow
@@ -660,6 +668,7 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                     review={review}
                     // The map covers the step: n / p / f are the peek's then.
                     codeKeys={!mapShown}
+                    {...(currentSince && { since: currentSince })}
                     {...(visit && {
                       back: {
                         label: visit.back === 'map' ? 'Back to the map' : 'Back to the overview',

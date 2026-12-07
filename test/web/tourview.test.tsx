@@ -2213,6 +2213,21 @@ describe('TourView since your last review', () => {
     expect(screen.queryByText(/Since your last/)).toBeNull();
   });
 
+  it('the step says how many of its lines are no longer changed, only with the switch on', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({
+      ...READY,
+      homes: { ...READY.homes, 'F1.S1': { ...READY.homes['F1.S1']!, undone: 2 } },
+    });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    const toggle = await screen.findByRole('switch', { name: 'Only changes' });
+    expect(currentTitle()).toContain('Check the amount');
+    expect(screen.getByText('2 lines from your last review are no longer changed.')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByText(/no longer changed/)).toBeNull();
+  });
+
   it('the overview lists only changed steps and the lines no longer changed', async () => {
     getPr.mockResolvedValue(response({ tour: sinceTour() }));
     getSince.mockResolvedValue({ ...READY, undoneElsewhere: 3 });
