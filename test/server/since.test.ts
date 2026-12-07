@@ -108,6 +108,31 @@ describe('compareSince', () => {
     });
   });
 
+  it('new line that git lines up differently in the two diffs', () => {
+    // The tour's diff adds `if y {` and the `}` after it (43-44). `between` adds the same
+    // block one line higher (42-43), over the repeated `}`. Both are the same change.
+    const oldPr = diff(changed(REPAY, hunk(40, 40, [' l40', '+if x {', '+}', ' l41'])));
+    const newPr = diff(
+      changed(REPAY, hunk(40, 40, [' l40', '+if x {', '+}', '+if y {', '+}', ' l41'])),
+    );
+    const between = diff(changed(REPAY, hunk(41, 41, [' if x {', '+}', '+if y {', ' }', ' l41'])));
+    expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [42, 43, 44], deleted: [] } }, undone: 0 } },
+      undoneElsewhere: 0,
+    });
+  });
+
+  it('a neighbour with other text is not marked', () => {
+    // `b := 2` sits between two `}` lines; it cannot slide over them.
+    const oldPr = diff(changed(REPAY, hunk(40, 40, [' l40', '+}', '+}', ' l41'])));
+    const newPr = diff(changed(REPAY, hunk(40, 40, [' l40', '+}', '+b := 2', '+}', ' l41'])));
+    const between = diff(changed(REPAY, hunk(41, 41, [' }', '+b := 2', ' }', ' l41'])));
+    expect(compareSince(tour(), oldPr, newPr, between)).toEqual({
+      homes: { 'F1.S2': { files: { [REPAY]: { added: [42], deleted: [] } }, undone: 0 } },
+      undoneElsewhere: 0,
+    });
+  });
+
   it('step unchanged while its file changed elsewhere', () => {
     const oldPr = diff(changed(REPAY, hunk(40, 40, [' l40', '+a := 1', ' l41'])));
     const newPr = diff(

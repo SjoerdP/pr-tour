@@ -1,7 +1,7 @@
 import type { HomeSince } from '../shared/api.js';
 import { homeIds, type Range, type Step, type Tour } from '../shared/tour.js';
 import { contains } from './check.js';
-import { lineChanges, type FileDiff, type LineChange } from './diff.js';
+import { lineChanges, type DiffLine, type FileDiff, type LineChange } from './diff.js';
 
 /** A home with its ranges, and its step when it is a flow step. */
 type Owner = { homes: Range[]; step?: Step };
@@ -31,7 +31,7 @@ export function compareSince(
   const oldDeleted = deletedTexts(oldPr);
   for (const file of newPr) {
     const since = between.find((f) => f.path === file.path);
-    const addedSince = new Set(since ? addedLines(since).map((l) => l.line) : []);
+    const addedSince = since ? addedOrSlid(since) : new Set<number>();
     for (const change of lineChanges([file])) {
       const isNew =
         change.kind === 'add'
@@ -133,6 +133,47 @@ function headLine(line: number, since: FileDiff | undefined): number | null {
     shift += h.newLines - h.oldLines;
   }
   return line + shift;
+}
+
+/**
+ * The head lines `file` adds, plus every place each run of added lines could slide to.
+ * Git may line up repeated text (`}`, blank lines) differently in two diffs, so the same
+ * change can show one line higher or lower. A run of head lines [a, b] slides up when line
+ * a-1 has the text of line b, and down when line b+1 has the text of line a. Only lines
+ * with the same text get marked this way, so this errs toward showing a line.
+ */
+function addedOrSlid(file: FileDiff): Set<number> {
+  const out = new Set<number>();
+  for (const h of file.hunks) {
+    const text = new Map<number, string>();
+    for (const l of h.lines)
+      if (l.kind !== 'del' && l.newNo !== undefined) text.set(l.newNo, l.text);
+    for (const [a, b] of addRuns(h.lines)) {
+      for (let n = a; n <= b; n++) out.add(n);
+      for (let lo = a, hi = b; text.has(lo - 1) && text.get(lo - 1) === text.get(hi); lo--, hi--) {
+        out.add(lo - 1);
+      }
+      for (let lo = a, hi = b; text.has(hi + 1) && text.get(hi + 1) === text.get(lo); lo++, hi++) {
+        out.add(hi + 1);
+      }
+    }
+  }
+  return out;
+}
+
+/** Runs of `add` lines next to each other in a hunk, as [first, last] head lines. */
+function addRuns(lines: DiffLine[]): [number, number][] {
+  const runs: [number, number][] = [];
+  let run: [number, number] | undefined;
+  for (const l of lines) {
+    if (l.kind === 'add' && l.newNo !== undefined) {
+      if (run) run[1] = l.newNo;
+      else runs.push((run = [l.newNo, l.newNo]));
+    } else {
+      run = undefined;
+    }
+  }
+  return runs;
 }
 
 function addedLines(file: FileDiff): LineChange[] {
