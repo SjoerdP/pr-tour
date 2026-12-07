@@ -14,6 +14,7 @@ vi.mock('../../src/web/api.js', async (importActual) => ({
   markSeen: vi.fn(),
   getReview: () => new Promise(() => {}),
   getProblems: () => new Promise(() => {}),
+  getRepoSettings: () => new Promise(() => {}),
 }));
 
 vi.mock('../../src/web/CodeView.js', () => ({ CodeView: () => <div /> }));

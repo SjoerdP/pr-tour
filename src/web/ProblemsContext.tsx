@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { ProblemMark } from '../shared/api.js';
+import type { ProblemMark, ProblemsResponse } from '../shared/api.js';
 import type { PlacedProblem } from '../shared/problems.js';
 
 /** The tour's possible problems and the reader's marks on them, for every view that shows them. */
@@ -21,6 +21,12 @@ export type ProblemsValue = {
   error: string | null;
   /** The problem whose mark was not saved: `error` shows next to its marks. */
   errorKey: string | null;
+  /** Claude's check: the repo's switch and the state of the check; null until read. */
+  claude: ProblemsResponse['claude'] | null;
+  /** Starts Claude's check of the tour; it shows as running at once. */
+  startClaude: () => void;
+  /** Why Claude's check could not be started. */
+  claudeError: string | null;
   /**
    * Opens the problem's place: its home at its line, or the file at the line when no home
    * holds it. "Go to the line" in a pin's popup, and "Go to it" in the review panel.
@@ -39,6 +45,9 @@ export const EMPTY_PROBLEMS: ProblemsValue = {
   note: null,
   error: null,
   errorKey: null,
+  claude: null,
+  startClaude: () => {},
+  claudeError: null,
 };
 
 export const ProblemsContext = createContext<ProblemsValue>(EMPTY_PROBLEMS);

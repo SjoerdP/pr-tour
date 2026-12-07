@@ -152,3 +152,20 @@ local linter to add warnings, since they do not post to GitHub. Two shapes to ch
 is planned: a new `pr-tour problems import` command (as in the spec), or an optional `problems`
 list in the tour JSON that `pr-tour import` (and so the `/tour` skill) already takes. The warning
 model and all screens already exist, so it is one small PR without screen work.
+
+## Rebuilds after new commits (2026-11-10)
+
+A rebuild makes a new tour from scratch: Claude does not see the old tour. Seen marks survive
+only when a step keeps both its id and its code hash, and ids come from position (`assignIds`
+in `src/server/build.ts`). Claude often orders the tour differently, so marks on unchanged code
+are lost.
+
+- **Small fix (wanted):** match seen marks on the step's code hash alone, not on id plus hash.
+  A step whose code is unchanged keeps its mark wherever it moves; a step whose lines changed
+  loses it, which is right. Fix the store comment that already claims matching by hash. This
+  gives most of "what changed since my last look" for free.
+- **Experiment (later, measure first):** give Claude the old tour as a hint ("keep this order
+  where it still fits"), so flows stay recognisable and more marks survive. Compare 3 builds
+  with and without the hint on the same commit; the hint can also lock in a wrong order.
+- Not planned: patching only the changed parts of the old tour. It keeps the old tour's
+  mistakes and makes quality harder to hold.

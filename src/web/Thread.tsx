@@ -3,7 +3,13 @@ import type { Draft, DraftReply, ReviewThread, ThreadComment } from '../shared/r
 import { Composer } from './Composer.js';
 import { useComposerMemory } from './composer-memory.js';
 import { errorText } from './errors.js';
-import { FoldedProblem, LevelChip, ProblemMarks, ProblemSources } from './ProblemCard.js';
+import {
+  FoldedProblem,
+  LevelChip,
+  MergedTexts,
+  ProblemMarks,
+  ProblemSources,
+} from './ProblemCard.js';
 import { useProblemsContext } from './ProblemsContext.js';
 import { safeHref } from './safe-href.js';
 
@@ -121,6 +127,7 @@ export function Thread({
           )}
         </div>
       )}
+      {problem && <MergedTexts merged={problem.merged} />}
       {open && (
         <>
           {thread.comments.map((comment) => (

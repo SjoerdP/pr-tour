@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Job, PrResponse, PrSummary } from '../../src/shared/api.js';
+import type { Job, PrResponse, PrSummary, ProblemsResponse } from '../../src/shared/api.js';
 import type { OtherGroup, Tour } from '../../src/shared/tour.js';
 import * as api from '../../src/web/api.js';
 import { TourView } from '../../src/web/TourView.js';
@@ -16,6 +16,9 @@ vi.mock('../../src/web/api.js', async (importActual) => ({
   // The tour view loads the PR's review; these tests are not about it: it never arrives.
   getReview: () => new Promise(() => {}),
   getProblems: vi.fn(),
+  getRepoSettings: vi.fn(),
+  setRepoSettings: vi.fn(),
+  startClaudeCheck: vi.fn(),
 }));
 
 // The real code view loads files from the server; these tests are about the tour around it.
@@ -79,6 +82,8 @@ const getPr = vi.mocked(api.getPr);
 const buildTour = vi.mocked(api.buildTour);
 const markSeen = vi.mocked(api.markSeen);
 const getProblems = vi.mocked(api.getProblems);
+const getRepoSettings = vi.mocked(api.getRepoSettings);
+const setRepoSettings = vi.mocked(api.setRepoSettings);
 
 const summary: PrSummary = {
   repo: 'acme/loans',
@@ -191,6 +196,7 @@ beforeEach(() => {
   markSeen.mockResolvedValue(undefined);
   // Possible problems are read next to the tour; most tests are not about them.
   getProblems.mockReturnValue(new Promise(() => {}));
+  getRepoSettings.mockResolvedValue({ claudeCheck: false });
 });
 
 afterEach(() => {
@@ -1359,6 +1365,7 @@ describe('flow map', () => {
           pending: false,
           outdated: false,
           error: null,
+          claude: { enabled: false, state: 'not-run' },
         });
         const tour = twoFlows();
         const [foundation] = tour.foundations;
@@ -1838,5 +1845,166 @@ describe('overview', () => {
     fireEvent.click(startButton('Start the tour'));
     fireEvent.keyDown(screen.getByLabelText('note'), { key: 'o' });
     expect(overview()).toBeNull();
+  });
+});
+
+describe("TourView: Claude's check", () => {
+  const SWITCH = 'Also look for possible problems (takes a few minutes more)';
+
+  it('the switch next to Build tour shows the repo setting and saves a change', async () => {
+    getPr.mockResolvedValue(response({ tour: null }));
+    getRepoSettings.mockResolvedValue({ claudeCheck: true });
+    setRepoSettings.mockResolvedValue(undefined);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await screen.findByRole('button', { name: 'Build tour' });
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: SWITCH });
+    await vi.waitFor(() => expect(box.checked).toBe(true));
+    expect(getRepoSettings).toHaveBeenCalledWith('acme/loans');
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    expect(setRepoSettings).toHaveBeenCalledWith('acme/loans', { claudeCheck: false });
+  });
+
+  it('the switch sits next to Rebuild tour too', async () => {
+    getPr.mockResolvedValue(response({ outdated: true }));
+    setRepoSettings.mockResolvedValue(undefined);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    const banner = (await screen.findByText('New commits since this tour was built')).closest(
+      '.banner',
+    ) as HTMLElement;
+    const box = within(banner).getByRole<HTMLInputElement>('checkbox', { name: SWITCH });
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(setRepoSettings).toHaveBeenCalledWith('acme/loans', { claudeCheck: true });
+  });
+
+  it('a failed save takes the change back and says why', async () => {
+    getPr.mockResolvedValue(response({ tour: null }));
+    setRepoSettings.mockRejectedValue(new Error('disk full'));
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await screen.findByRole('button', { name: 'Build tour' });
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: SWITCH });
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    fireEvent.click(box);
+    expect(await screen.findByText('Could not save the setting: disk full')).toBeTruthy();
+    expect(box.checked).toBe(false);
+  });
+
+  it('an older failed save does not undo a newer one that worked', async () => {
+    getPr.mockResolvedValue(response({ tour: null }));
+    let failFirst: (err: Error) => void = () => {};
+    setRepoSettings
+      .mockReturnValueOnce(new Promise((_, reject) => (failFirst = reject)))
+      .mockResolvedValueOnce(undefined);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await screen.findByRole('button', { name: 'Build tour' });
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: SWITCH });
+    await vi.waitFor(() => expect(box.disabled).toBe(false));
+    fireEvent.click(box); // on: its save hangs
+    fireEvent.click(box); // off: saved
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      failFirst(new Error('disk full'));
+      await Promise.resolve();
+    });
+    expect(box.checked).toBe(false);
+    expect(screen.queryByText(/Could not save the setting/)).toBeNull();
+  });
+
+  function problemsWith(claude: ProblemsResponse['claude']): ProblemsResponse {
+    return { problems: [], marks: {}, pending: false, outdated: false, error: null, claude };
+  }
+
+  it('About this PR says what the check found and how many it dropped', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({ enabled: true, state: 'done', found: 3, dropped: 2, ms: 125_000 }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    // About this PR is open on the first visit to a tour.
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    const line = await within(about).findByText(/Claude's check found/);
+    expect(line.textContent).toBe(
+      "Claude's check found 3 possible problems in 2 min 5 s. 2 were dropped: not in this PR.",
+    );
+    expect(line.className).toContain('muted');
+  });
+
+  it('About this PR: one problem, none dropped', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({ enabled: true, state: 'done', found: 1, dropped: 0, ms: 45_000 }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    // About this PR is open on the first visit to a tour.
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    expect((await within(about).findByText(/Claude's check found/)).textContent).toBe(
+      "Claude's check found 1 possible problem in 45 s.",
+    );
+  });
+
+  it('About this PR keeps the last result while the check runs again', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({
+        enabled: true,
+        state: 'running',
+        startedAt: '2026-11-08T10:00:00Z',
+        ranAt: '2026-11-08T09:00:00Z',
+        found: 1,
+        dropped: 0,
+        ms: 45_000,
+      }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    expect((await within(about).findByText(/Claude's check found/)).textContent).toBe(
+      "Claude's check found 1 possible problem in 45 s.",
+    );
+    // The overview shows the running check, not a button.
+    await screen.findByText(/Claude is looking for possible problems/);
+    expect(screen.queryByRole('button', { name: "Run Claude's check again" })).toBeNull();
+  });
+
+  it('About this PR says nothing while the first check runs', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({ enabled: true, state: 'running', startedAt: '2026-11-08T10:00:00Z' }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    await screen.findByText(/Claude is looking for possible problems/);
+    expect(within(about).queryByText(/Claude's check/)).toBeNull();
+  });
+
+  it('About this PR says why the check failed', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(
+      problemsWith({ enabled: true, state: 'failed', error: 'Claude did not answer in time' }),
+    );
+    render(<TourView repo="acme/loans" pr={42} />);
+    // About this PR is open on the first visit to a tour.
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    expect(
+      (await within(about).findByText("Claude's check failed: Claude did not answer in time"))
+        .className,
+    ).toContain('muted');
+  });
+
+  it('About this PR says nothing about the check when it has not run', async () => {
+    getPr.mockResolvedValue(response());
+    getProblems.mockResolvedValue(problemsWith({ enabled: false, state: 'not-run' }));
+    render(<TourView repo="acme/loans" pr={42} />);
+    const about = await screen.findByRole('region', { name: 'About this PR' });
+    // The answer has come in: the overview offers to run the check.
+    await screen.findByRole('button', { name: 'Let Claude look for possible problems' });
+    expect(within(about).queryByText(/Claude's check/)).toBeNull();
   });
 });

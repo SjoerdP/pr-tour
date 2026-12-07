@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import type { InboxPr, InboxResponse, InboxSummary, PrResponse } from '../shared/api.js';
+import type {
+  InboxPr,
+  InboxResponse,
+  InboxSummary,
+  PrResponse,
+  RepoSettings,
+} from '../shared/api.js';
 import { homeIds, type Tour } from '../shared/tour.js';
 import {
   checkReplace,
@@ -12,11 +18,12 @@ import {
   TourBuildError,
   type TourBuilder,
 } from './build.js';
+import type { ClaudeChecker } from './claude-check.js';
 import { findFileDiff, parseDiff } from './diff.js';
 import { CommandError } from './exec.js';
 import { InvalidRepoError, PrNotFoundError, type GitHub } from './github.js';
 import { GraphqlError } from './graphql.js';
-import { HttpError, jsonBody, optionalJsonBody, parse, prParams } from './http.js';
+import { HttpError, jsonBody, optionalJsonBody, parse, prParams, repoParams } from './http.js';
 import type { Jobs } from './jobs.js';
 import type { ProblemsGitHub } from './problems-github.js';
 import type { RepoManager } from './repo.js';
@@ -31,6 +38,8 @@ export type AppDeps = {
   builder: Pick<TourBuilder, 'build'>;
   review: Pick<ReviewGitHub, 'reviewState' | 'submitReview' | 'setResolved'>;
   problems: Pick<ProblemsGitHub, 'checkRuns'>;
+  /** Claude's check, run as its own job after a build or on request. */
+  checker: Pick<ClaudeChecker, 'run'>;
   jobs: Jobs;
   /** The port the server listens on; the only one the `Host` header may name. */
   port: number;
@@ -60,6 +69,8 @@ const SeenBodySchema = z.object({
 
 /** `replace: true` confirms replacing a tour while the PR has unsent drafts. */
 const BuildBodySchema = z.object({ replace: z.boolean().optional() });
+
+const RepoSettingsSchema = z.object({ claudeCheck: z.boolean() });
 
 /** Full detail of an error, for the server log. */
 function logDetail(err: unknown): string {
@@ -96,8 +107,56 @@ function errorStatus(err: unknown): 400 | 403 | 404 | 409 | 500 | 502 {
  * `127.0.0.1:<port>` or `localhost:<port>`, may use it.
  */
 export function createApp(deps: AppDeps): Hono {
-  const { github, repos, store, builder, review, problems, jobs, port } = deps;
+  const { github, repos, store, builder, review, problems, checker, jobs, port } = deps;
   const app = new Hono();
+
+  /**
+   * Check job keys a finished build asked for while that check ran. The running check drops
+   * its result because the tour changed under it, so one more check runs when it ends.
+   */
+  const waitingChecks = new Set<string>();
+
+  /**
+   * Start Claude's check of `repo#pr` as the job `<key>:check`; one job at a time. While one
+   * runs, `queue: true` (a finished build: a new tour) makes one more check start when it ends;
+   * `queue: false` (a request from the page) leaves the running check as the answer. The
+   * checker stores a failed check on the tour, so the job fails only when it could not run or
+   * store its result. Returns whether a check started now.
+   */
+  function startCheck(
+    repo: string,
+    pr: number,
+    key: string,
+    { queue }: { queue: boolean },
+  ): boolean {
+    const checkKey = `${key}:check`;
+    const started = jobs.start(
+      checkKey,
+      async (log, progress) => {
+        try {
+          await checker.run(repo, pr, log, progress);
+        } catch (err) {
+          console.error(`Claude's check of ${key} failed:\n${logDetail(err)}`);
+          throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
+        }
+      },
+      () => {
+        if (waitingChecks.delete(checkKey)) startCheck(repo, pr, key, { queue: false });
+      },
+    );
+    if (!started && queue) waitingChecks.add(checkKey);
+    return started;
+  }
+
+  /** The repo's switch for Claude's check; off when the settings cannot be read. */
+  function claudeCheckOn(repo: string): boolean {
+    try {
+      return store.repoSettings(repo).claudeCheck;
+    } catch (err) {
+      console.error(`Reading the settings of ${repo} failed:\n${logDetail(err)}`);
+      return false;
+    }
+  }
 
   /** The stored tour; a tour that no longer reads is logged and treated as missing, so it can be rebuilt. */
   function readTour(repo: string, pr: number): Tour | null {
@@ -203,6 +262,16 @@ export function createApp(deps: AppDeps): Hono {
         console.error(`Building the tour of ${key} failed:\n${logDetail(err)}`);
         throw new Error(userMessage(err) ?? INTERNAL_ERROR, { cause: err });
       }
+      // Its own job: the build is done, and the check's result is a note, never a failed build.
+      // A running check (even one started by hand) drops its result as the tour changed, so
+      // one more check follows it.
+      if (claudeCheckOn(repo) || jobs.get(`${key}:check`)?.state === 'running') {
+        log(
+          startCheck(repo, pr, key, { queue: true })
+            ? "Starting Claude's check for possible problems"
+            : "Claude's check will start when the running one ends",
+        );
+      }
     });
     return c.json({ job: jobs.get(key) }, 202);
   });
@@ -238,7 +307,32 @@ export function createApp(deps: AppDeps): Hono {
     return c.body(null, 204);
   });
 
-  registerReviewRoutes(app, { review, problems, github, store, repos, readTour, requireTour });
+  app.get('/api/repo/:owner/:name/settings', (c) => {
+    const body: RepoSettings = store.repoSettings(repoParams(c));
+    return c.json(body);
+  });
+
+  app.put('/api/repo/:owner/:name/settings', async (c) => {
+    const repo = repoParams(c);
+    const settings = await jsonBody(c, RepoSettingsSchema, 'repo settings');
+    store.setRepoSettings(repo, settings);
+    return c.body(null, 204);
+  });
+
+  registerReviewRoutes(app, {
+    review,
+    problems,
+    github,
+    store,
+    repos,
+    readTour,
+    requireTour,
+    startCheck: (repo, pr, key) => {
+      startCheck(repo, pr, key, { queue: false });
+    },
+    claudeCheckOn,
+    checkJob: (key) => jobs.get(`${key}:check`),
+  });
 
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 

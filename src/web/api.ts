@@ -6,6 +6,7 @@ import type {
   PrResponse,
   ProblemMark,
   ProblemsResponse,
+  RepoSettings,
 } from '../shared/api.js';
 import type { FileDiff } from '../shared/diff.js';
 import type {
@@ -37,6 +38,12 @@ export class ApiError extends Error {
 function prPath(repo: string, pr: number): string {
   const [owner = '', name = ''] = repo.split('/');
   return `/api/pr/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${pr}`;
+}
+
+/** `/api/repo/:owner/:name`. `repo` is `owner/name`. */
+function repoPath(repo: string): string {
+  const [owner = '', name = ''] = repo.split('/');
+  return `/api/repo/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -176,9 +183,14 @@ export function setResolved(
   );
 }
 
-/** Possible problems from CI for the tour's head commit, with the user's marks. */
+/** Possible problems from CI and Claude's check for the tour's head commit, with the user's marks. */
 export function getProblems(repo: string, pr: number): Promise<ProblemsResponse> {
   return request(`${prPath(repo, pr)}/problems`);
+}
+
+/** Starts Claude's check of the PR's stored tour; a check that is running is not started again. */
+export async function startClaudeCheck(repo: string, pr: number): Promise<void> {
+  await request(`${prPath(repo, pr)}/problems/claude`, { method: 'POST' });
 }
 
 /** Marks a possible problem as real or not (kept locally); `null` removes the mark. */
@@ -189,4 +201,13 @@ export function setProblemMark(
   mark: ProblemMark | null,
 ): Promise<void> {
   return request(`${prPath(repo, pr)}/problems/marks`, withJson('POST', { key, mark }));
+}
+
+/** The repo's settings, such as whether Claude also looks for possible problems. */
+export function getRepoSettings(repo: string): Promise<RepoSettings> {
+  return request(`${repoPath(repo)}/settings`);
+}
+
+export function setRepoSettings(repo: string, settings: RepoSettings): Promise<void> {
+  return request(`${repoPath(repo)}/settings`, withJson('PUT', settings));
 }

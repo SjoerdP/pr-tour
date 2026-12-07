@@ -89,8 +89,14 @@ function tookText(startedAt: string | undefined, endedAt: string | undefined): s
   return Number.isNaN(ms) ? '' : ` after ${durationText(ms)}`;
 }
 
-/** Time since `since`, ticking every second. */
-function Clock({ since }: { since: string }) {
+/** Time since `since`, ticking every second; `title` says what started then. */
+export function Clock({
+  since,
+  title = 'Time since the build started',
+}: {
+  since: string;
+  title?: string;
+}) {
   const start = Date.parse(since);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -99,7 +105,7 @@ function Clock({ since }: { since: string }) {
   }, []);
   if (Number.isNaN(start)) return null;
   return (
-    <time className="build-clock" title="Time since the build started">
+    <time className="build-clock" title={title}>
       {clockText(now - start)}
     </time>
   );

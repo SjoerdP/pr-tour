@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import type { ProblemMark, TourStatus } from '../shared/api.js';
+import type { ProblemMark, RepoSettings, TourStatus } from '../shared/api.js';
 import type { DiffSide, Draft, StoredNewDraft } from '../shared/review.js';
 import { progressHomeIds, TourSchema, type Tour } from '../shared/tour.js';
 
@@ -52,6 +52,10 @@ const MIGRATIONS = [
      mark TEXT NOT NULL,
      marked_at TEXT NOT NULL,
      PRIMARY KEY (repo, pr, key)
+   );`,
+  `CREATE TABLE repo_settings (
+     repo TEXT PRIMARY KEY,
+     claude_check INTEGER NOT NULL DEFAULT 0
    );`,
 ];
 
@@ -242,6 +246,23 @@ export class Store {
       .prepare(`SELECT key, mark FROM problem_marks WHERE repo = ? AND pr = ?`)
       .all(repoKey(repo), pr) as { key: string; mark: ProblemMark }[];
     return Object.fromEntries(rows.map((r) => [r.key, r.mark]));
+  }
+
+  /** The repo's settings; a repo never set has the defaults (everything off). */
+  repoSettings(repo: string): RepoSettings {
+    const row = this.db
+      .prepare(`SELECT claude_check FROM repo_settings WHERE repo = ?`)
+      .get(repoKey(repo)) as { claude_check: number } | undefined;
+    return { claudeCheck: row?.claude_check === 1 };
+  }
+
+  setRepoSettings(repo: string, settings: RepoSettings): void {
+    this.db
+      .prepare(
+        `INSERT INTO repo_settings (repo, claude_check) VALUES (?, ?)
+         ON CONFLICT (repo) DO UPDATE SET claude_check = excluded.claude_check`,
+      )
+      .run(repoKey(repo), settings.claudeCheck ? 1 : 0);
   }
 
   /** Save a new draft for the PR and return it with its id and creation time. */

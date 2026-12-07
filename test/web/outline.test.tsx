@@ -16,6 +16,7 @@ vi.mock('../../src/web/api.js', () => ({
   // The tour view loads the PR's review; these tests are not about it: it never arrives.
   getReview: () => new Promise(() => {}),
   getProblems: vi.fn(),
+  getRepoSettings: () => new Promise(() => {}),
 }));
 
 vi.mock('../../src/web/CodeView.js', () => ({
@@ -375,6 +376,7 @@ describe('problem pins', () => {
       pending: false,
       outdated: false,
       error: null,
+      claude: { enabled: false, state: 'not-run' },
     });
     await open(tour);
     fireEvent.keyDown(window, { key: ']' });

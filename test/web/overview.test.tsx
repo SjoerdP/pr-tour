@@ -459,3 +459,122 @@ describe('Overview', () => {
     expect(status.closest('.problem-card')!.textContent).toContain('The fee is charged twice.');
   });
 });
+
+describe("Overview: Claude's check", () => {
+  function block(): HTMLElement {
+    return screen.getByRole('region', { name: /^Possible problems/ });
+  }
+
+  it('not run: a button starts the check', () => {
+    const startClaude = vi.fn();
+    show({ problems: { claude: { enabled: false, state: 'not-run' }, startClaude } });
+    fireEvent.click(
+      within(block()).getByRole('button', { name: 'Let Claude look for possible problems' }),
+    );
+    expect(startClaude).toHaveBeenCalledTimes(1);
+    expect(within(block()).queryByRole('button', { name: "Run Claude's check again" })).toBeNull();
+  });
+
+  it('running: a muted line with the clock, and no button', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-08T10:01:05Z') });
+    try {
+      show({
+        problems: {
+          claude: { enabled: true, state: 'running', startedAt: '2026-11-08T10:00:00Z' },
+        },
+      });
+      const running = within(block()).getByText(/Claude is looking for possible problems/);
+      expect(running.textContent).toBe('Claude is looking for possible problems (1:05 so far).');
+      expect(running.className).toContain('muted');
+      expect(within(block()).queryAllByRole('button', { name: /Claude/ })).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('done: a button runs it again', () => {
+    const startClaude = vi.fn();
+    show({ problems: { claude: { enabled: true, state: 'done', found: 0 }, startClaude } });
+    fireEvent.click(within(block()).getByRole('button', { name: "Run Claude's check again" }));
+    expect(startClaude).toHaveBeenCalledTimes(1);
+  });
+
+  it('failed: says why, muted, and offers to run it again', () => {
+    show({ problems: { claude: { enabled: true, state: 'failed', error: 'timed out' } } });
+    expect(within(block()).getByText("Claude's check failed: timed out").className).toContain(
+      'muted',
+    );
+    expect(within(block()).getByRole('button', { name: "Run Claude's check again" })).toBeTruthy();
+  });
+
+  it('failed with problems kept from the run before: says so', () => {
+    show({
+      problems: { claude: { enabled: true, state: 'failed', error: 'timed out', found: 2 } },
+    });
+    expect(
+      within(block()).getByText(
+        "Claude's check failed: timed out Showing the problems from the run before.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it('shows why the check could not be started', () => {
+    show({
+      problems: {
+        claude: { enabled: false, state: 'not-run' },
+        claudeError: "Could not start Claude's check: no tour",
+      },
+    });
+    expect(within(block()).getByText("Could not start Claude's check: no tour")).toBeTruthy();
+  });
+
+  it("the sources line names Claude's check when it ran", () => {
+    show({ problems: { problems: [], claude: { enabled: false, state: 'done', found: 0 } } });
+    expect(
+      within(block()).getByText("Read: CI checks, review bots and Claude's check.").className,
+    ).toContain('muted');
+  });
+
+  it('the sources line says the check is off when it is off and has not run', () => {
+    show({ problems: { problems: [], claude: { enabled: false, state: 'not-run' } } });
+    expect(
+      within(block()).getByText(
+        "Read: CI checks and review bots. Claude's check is off for this repo.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it('the sources line is as before when the check is on but has not run', () => {
+    show({ problems: { problems: [], claude: { enabled: true, state: 'not-run' } } });
+    expect(within(block()).getByText('Read: CI checks and review bots.')).toBeTruthy();
+  });
+
+  it("a merged problem keeps each source's own text one click away", () => {
+    show({
+      problems: {
+        problems: [
+          problem('fee', 'bug', line('src/a.ts', 4), 'F1.S1', {
+            title: 'The fee is charged twice.',
+            sources: ['CodeRabbit', 'Claude', 'golangci-lint'],
+            merged: [
+              {
+                sources: ['Claude'],
+                title: 'Retry charges again.',
+                why: 'Retry calls charge without checking.',
+              },
+              { sources: ['golangci-lint'], title: 'ineffectual assignment to err' },
+            ],
+          }),
+        ],
+      },
+    });
+    const claude = within(block()).getByText('What Claude said');
+    const details = claude.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(claude);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('Retry charges again.')).toBeTruthy();
+    expect(within(details).getByText('Retry calls charge without checking.')).toBeTruthy();
+    expect(within(block()).getByText('What golangci-lint said')).toBeTruthy();
+  });
+});

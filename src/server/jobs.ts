@@ -15,6 +15,8 @@ export class Jobs {
   /**
    * Run `fn` as the job for `key`, unless that job is still running. `fn` adds lines to the
    * log, and sets or clears (`undefined`) one progress line that replaces itself.
+   * `onEnd` is called once the job is done or failed. Returns false, without calling `fn`,
+   * when the job was already running.
    */
   start(
     key: string,
@@ -22,8 +24,9 @@ export class Jobs {
       log: (line: string) => void,
       progress: (line: string | undefined) => void,
     ) => Promise<unknown>,
-  ): void {
-    if (this.jobs.get(key)?.state === 'running') return;
+    onEnd: () => void = () => {},
+  ): boolean {
+    if (this.jobs.get(key)?.state === 'running') return false;
     const job: Job = { state: 'running', log: [], startedAt: new Date().toISOString() };
     this.jobs.set(key, job);
     const log = (line: string) => {
@@ -36,18 +39,21 @@ export class Jobs {
     };
     // Calls `fn` now; a synchronous throw becomes a rejection like any other failure.
     const run = new Promise<unknown>((resolve) => resolve(fn(log, progress)));
-    void run.then(
-      () => {
-        job.state = 'done';
-        job.endedAt = new Date().toISOString();
-      },
-      (err: unknown) => {
-        // Kept as the job's state for the UI to show; the caller logs details.
-        job.state = 'failed';
-        job.error = err instanceof Error ? err.message : String(err);
-        job.endedAt = new Date().toISOString();
-      },
-    );
+    void run
+      .then(
+        () => {
+          job.state = 'done';
+          job.endedAt = new Date().toISOString();
+        },
+        (err: unknown) => {
+          // Kept as the job's state for the UI to show; the caller logs details.
+          job.state = 'failed';
+          job.error = err instanceof Error ? err.message : String(err);
+          job.endedAt = new Date().toISOString();
+        },
+      )
+      .finally(onEnd);
+    return true;
   }
 
   get(key: string): Job | null {

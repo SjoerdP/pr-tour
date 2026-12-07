@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { PrSummary } from '../shared/api.js';
+import type { ClaudeCheckStatus, PrSummary } from '../shared/api.js';
 import { progressHomeIds, type Analysis, type Tour } from '../shared/tour.js';
 import type { RevealPlace } from './code-lines.js';
 import { durationText } from './duration.js';
 import { inKeepOpenArea, keepsReviewOpen } from './keep-review-open.js';
+import { useProblemsContext } from './ProblemsContext.js';
 import { isReviewColumn } from './review-column.js';
 import { ReviewPanel, type ReviewDraftText } from './ReviewPanel.js';
 import { safeHref } from './safe-href.js';
@@ -117,6 +118,8 @@ export function TopBar({
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [open, onAboutChange]);
 
+  const { claude } = useProblemsContext();
+  const claudeLine = claudeCheckText(claude);
   const problems = tour?.check.problems ?? [];
   const drafts = review.drafts.length;
   const githubHref = safeHref(pr.url);
@@ -211,6 +214,7 @@ export function TopBar({
           {tour.buildMs !== undefined && (
             <p className="about-built muted">Built in {durationText(tour.buildMs)}.</p>
           )}
+          {claudeLine !== null && <p className="about-claude muted">{claudeLine}</p>}
           <TourMap tour={tour} onOpenHome={onOpenHome} />
           {problems.length > 0 && (
             <div className="check-problems">
@@ -288,6 +292,24 @@ function SideFixes({ fixes }: { fixes: string[] }) {
       </details>
     </div>
   );
+}
+
+/**
+ * One line on Claude's check once it ran: how many possible problems it found, in how long,
+ * and how many it dropped as not in this PR; or why it failed. While it runs again, the last
+ * result stays, as its problems are still listed. Null before it ran.
+ */
+function claudeCheckText(claude: ClaudeCheckStatus | null): string | null {
+  if (claude?.state === 'failed')
+    return `Claude's check failed: ${claude.error ?? 'no reason given'}`;
+  const rerun = claude?.state === 'running' && claude.ranAt !== undefined;
+  if (claude?.state !== 'done' && !rerun) return null;
+  const found = claude.found ?? 0;
+  const took = claude.ms !== undefined ? ` in ${durationText(claude.ms)}` : '';
+  const dropped = claude.dropped ?? 0;
+  const droppedText =
+    dropped > 0 ? ` ${dropped} ${dropped === 1 ? 'was' : 'were'} dropped: not in this PR.` : '';
+  return `Claude's check found ${found} possible ${found === 1 ? 'problem' : 'problems'}${took}.${droppedText}`;
 }
 
 function problemsText(n: number): string {

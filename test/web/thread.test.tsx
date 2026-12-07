@@ -275,6 +275,21 @@ describe('Thread: a bot thread that is a possible problem', () => {
     expect(screen.getAllByRole('article')).toHaveLength(2);
   });
 
+  it('a bot thread that took in a Claude problem keeps what Claude said one click away', () => {
+    const merged = {
+      ...botProblem,
+      merged: [{ sources: ['Claude'], title: 'Retry charges again.', why: 'No check on retry.' }],
+    };
+    renderThread({ thread: thread({ bot: true }) }, [merged]);
+    const toggle = screen.getByText('What Claude said');
+    const details = toggle.closest('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(toggle);
+    expect(details.open).toBe(true);
+    expect(within(details).getByText('Retry charges again.')).toBeTruthy();
+    expect(within(details).getByText('No check on retry.')).toBeTruthy();
+  });
+
   it('read-only: the level and sources, but no mark buttons', () => {
     renderThread({ thread: thread({ bot: true }), readOnly: true }, [botProblem]);
     expect(screen.getByText('Likely bug')).toBeTruthy();

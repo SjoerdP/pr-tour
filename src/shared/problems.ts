@@ -1,9 +1,16 @@
+// Possible problems: warnings from CI, review bots and Claude's check, placed on the tour's homes.
+
+import type { Level, Problem, ProblemAt } from './problem-schema.js';
 import { homeIds, type Range, type Tour } from './tour.js';
 
-// Possible problems: warnings from CI and review bots, placed on the tour's homes.
-
-/** How bad a possible problem is, worst first. */
-export type Level = 'bug' | 'risk' | 'look';
+export {
+  LevelSchema,
+  ProblemAtSchema,
+  ProblemSchema,
+  type Level,
+  type Problem,
+  type ProblemAt,
+} from './problem-schema.js';
 
 export const LEVEL_LABEL: Record<Level, string> = {
   bug: 'Likely bug',
@@ -13,29 +20,17 @@ export const LEVEL_LABEL: Record<Level, string> = {
 
 export const LEVEL_ORDER: Level[] = ['bug', 'risk', 'look'];
 
-/** What a problem is about: a line, a step (a failing test), a whole file, or the whole PR. */
-export type ProblemAt =
-  | { kind: 'line'; file: string; side: 'new' | 'old'; line: number }
-  | { kind: 'step'; test: string }
-  | { kind: 'file'; file: string }
-  | { kind: 'pr' };
+/** What one source said about a problem that merged into another: its own title and reason. */
+export type MergedText = { sources: string[]; title: string; why?: string };
 
-export type Problem = {
-  /** Stable identity, used for marks. A bot thread's problem keeps the thread's key. */
-  key: string;
-  level: Level;
-  title: string;
-  why?: string;
-  /** Who reported it, e.g. `CodeRabbit`, `golangci-lint`. */
-  sources: string[];
-  at: ProblemAt;
-  url?: string;
-  /** Set when the problem is a bot's review thread. */
-  threadId?: string;
-};
+/**
+ * A problem as the web app shows it. After a merge, `merged` keeps the title and reason of each
+ * problem that folded into it, so each source's own text stays one click away. Never stored.
+ */
+export type ShownProblem = Problem & { merged?: MergedText[] };
 
 /** A problem with the home (foundation, step or other item) it belongs to, if any. */
-export type PlacedProblem = Problem & { homeId: string | null };
+export type PlacedProblem = ShownProblem & { homeId: string | null };
 
 type Home = { id: string; homes: Range[] };
 
@@ -78,7 +73,7 @@ function placeOne(tour: Tour, at: ProblemAt): string | null {
 }
 
 /** Puts each problem on the home it is about; `homeId: null` when no home holds it. */
-export function placeProblems(tour: Tour, problems: Problem[]): PlacedProblem[] {
+export function placeProblems(tour: Tour, problems: ShownProblem[]): PlacedProblem[] {
   return problems.map((p) => ({ ...p, homeId: placeOne(tour, p.at) }));
 }
 
@@ -88,37 +83,69 @@ function worse(a: Level, b: Level): Level {
   return LEVEL_ORDER.indexOf(a) <= LEVEL_ORDER.indexOf(b) ? a : b;
 }
 
+/** The source name Claude's check gives its problems. */
+export const CLAUDE_SOURCE = 'Claude';
+
+/** Who gives the text when problems merge: a bot thread, then Claude, then the rest. */
+function rank(p: Problem): number {
+  if (p.threadId !== undefined) return 0;
+  if (p.sources.includes(CLAUDE_SOURCE)) return 1;
+  return 2;
+}
+
 /**
- * Folds a line problem without a thread (a CI annotation) into the nearest bot thread on
- * the same file and side, at most 2 lines away. The thread keeps its key, title, text and
- * place; it takes the worse level and both sources. Two problems without a thread never
- * merge, and two threads stay two threads: each shows as itself.
+ * Folds line problems that say the same thing into one. Two line problems on the same file
+ * and side, at most 2 lines apart, merge when one is a bot thread or from Claude: free text
+ * that can match what a linter says. The thread, else the Claude problem, keeps its key,
+ * title, text and place; it takes the worst level and every source. Two problems from
+ * neither never merge (two linter lines are two findings), and two threads or two Claude
+ * problems stay two: each shows as itself. Claude problems fold into a thread first, then
+ * the rest fold into the nearest thread or Claude problem that did not merge (a thread on a
+ * tie), so a problem never joins one more than 2 lines away. Each problem that folds in
+ * leaves its own sources, title and reason in `merged`.
  */
-export function mergeProblems(problems: Problem[]): Problem[] {
-  const merged = new Map<Problem, Problem>();
+export function mergeProblems(problems: Problem[]): ShownProblem[] {
   const absorbed = new Set<Problem>();
-  const threads = problems.filter((p) => p.threadId !== undefined && p.at.kind === 'line');
-  for (const p of problems) {
-    if (p.threadId !== undefined || p.at.kind !== 'line') continue;
+  const merged = new Map<Problem, ShownProblem>();
+  const lines = problems.filter((p) => p.at.kind === 'line');
+  const nearest = (p: Problem, targets: Problem[]): Problem | undefined => {
+    if (p.at.kind !== 'line') return undefined;
     const at = p.at;
     let best: Problem | undefined;
     let bestDistance = Infinity;
-    for (const t of threads) {
+    for (const t of targets) {
       if (t.at.kind !== 'line' || t.at.file !== at.file || t.at.side !== at.side) continue;
       const distance = Math.abs(t.at.line - at.line);
-      if (distance <= MERGE_DISTANCE && distance < bestDistance) {
+      if (distance > MERGE_DISTANCE) continue;
+      if (distance < bestDistance || (distance === bestDistance && best && rank(t) < rank(best))) {
         best = t;
         bestDistance = distance;
       }
     }
-    if (!best) continue;
-    const into = merged.get(best) ?? best;
-    merged.set(best, {
-      ...into,
-      level: worse(into.level, p.level),
-      sources: [...new Set([...into.sources, ...p.sources])],
+    return best;
+  };
+  const fold = (p: Problem, target: Problem) => {
+    const now: ShownProblem = merged.get(target) ?? target;
+    merged.set(target, {
+      ...now,
+      level: worse(now.level, p.level),
+      sources: [...new Set([...now.sources, ...p.sources])],
+      merged: [
+        ...(now.merged ?? []),
+        { sources: p.sources, title: p.title, ...(p.why !== undefined && { why: p.why }) },
+      ],
     });
     absorbed.add(p);
+  };
+  const threads = lines.filter((p) => rank(p) === 0);
+  const claude = lines.filter((p) => rank(p) === 1);
+  for (const p of claude) {
+    const t = nearest(p, threads);
+    if (t) fold(p, t);
+  }
+  for (const p of lines.filter((q) => rank(q) === 2)) {
+    const t = nearest(p, [...threads, ...claude.filter((c) => !absorbed.has(c))]);
+    if (t) fold(p, t);
   }
   return problems.filter((p) => !absorbed.has(p)).map((p) => merged.get(p) ?? p);
 }

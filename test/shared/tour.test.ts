@@ -155,6 +155,41 @@ describe('TourSchema', () => {
     expect(TourSchema.parse(tour)).toEqual(tour);
   });
 
+  it('a stored tour keeps claudeCheck and the input schema drops it', () => {
+    const claudeCheck = {
+      ranAt: '2026-10-28T12:05:00.000Z',
+      ms: 90000,
+      problems: [
+        {
+          key: 'claude-1',
+          level: 'risk',
+          title: 'The fee is charged twice on retry.',
+          why: 'Retry calls charge again without checking.',
+          sources: ['Claude'],
+          at: { kind: 'line', file: 'loans/repay.go', side: 'new', line: 45 },
+        },
+      ],
+      dropped: 1,
+    };
+    const tour = {
+      ...bodyWithIds(),
+      ...meta,
+      check: { problems: [] },
+      hashes: { f1: 'h1' },
+      claudeCheck,
+    };
+    expect(TourSchema.parse(tour).claudeCheck).toEqual(claudeCheck);
+    const failed = { ...tour, claudeCheck: { ...claudeCheck, problems: [], error: 'Timed out.' } };
+    expect(TourSchema.parse(failed).claudeCheck?.error).toBe('Timed out.');
+    const badLevel = { ...claudeCheck, problems: [{ ...claudeCheck.problems[0], level: 'nit' }] };
+    expect(TourSchema.safeParse({ ...tour, claudeCheck: badLevel }).success).toBe(false);
+    expect(TourSchema.safeParse({ ...tour, claudeCheck: { ...claudeCheck, ms: -1 } }).success).toBe(
+      false,
+    );
+    const input = TourBodyInputSchema.parse({ ...fixture(), claudeCheck });
+    expect(input).not.toHaveProperty('claudeCheck');
+  });
+
   it('rejects a tour without meta', () => {
     const tour = { ...bodyWithIds(), check: { problems: [] }, hashes: {} };
     expect(TourSchema.safeParse(tour).success).toBe(false);
