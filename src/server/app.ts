@@ -10,6 +10,7 @@ import type {
   InboxSummary,
   PrResponse,
   RepoSettings,
+  SinceReview,
 } from '../shared/api.js';
 import { homeIds, type Tour } from '../shared/tour.js';
 import {
@@ -29,11 +30,12 @@ import type { ProblemsGitHub } from './problems-github.js';
 import type { RepoManager } from './repo.js';
 import type { ReviewGitHub } from './review-github.js';
 import { registerReviewRoutes } from './review-routes.js';
+import { compareSince } from './since.js';
 import { StoreError, type Store } from './store.js';
 
 export type AppDeps = {
   github: Pick<GitHub, 'inbox' | 'pr'>;
-  repos: Pick<RepoManager, 'fileAt' | 'diffText'>;
+  repos: Pick<RepoManager, 'fileAt' | 'diffText' | 'diffHeads'>;
   store: Store;
   builder: Pick<TourBuilder, 'build'>;
   review: Pick<ReviewGitHub, 'reviewState' | 'submitReview' | 'setResolved'>;
@@ -71,6 +73,10 @@ const SeenBodySchema = z.object({
 const BuildBodySchema = z.object({ replace: z.boolean().optional() });
 
 const RepoSettingsSchema = z.object({ claudeCheck: z.boolean() });
+
+/** Why the changes since the last review could not be shown, for the user. */
+const SINCE_GONE = 'The commit of your last review is no longer available.';
+const SINCE_FAILED = 'The changes since your last review could not be worked out.';
 
 /** Full detail of an error, for the server log. */
 function logDetail(err: unknown): string {
@@ -115,6 +121,12 @@ export function createApp(deps: AppDeps): Hono {
    * its result because the tour changed under it, so one more check runs when it ends.
    */
   const waitingChecks = new Set<string>();
+
+  /**
+   * Worked-out `ready` and `failed` answers of the since route, per
+   * `repo#pr@tourHead@pointHead@pointAt`. Both commits are fixed, so the answer never changes.
+   */
+  const sinceCache = new Map<string, SinceReview>();
 
   /**
    * Start Claude's check of `repo#pr` as the job `<key>:check`; one job at a time. While one
@@ -295,6 +307,42 @@ export function createApp(deps: AppDeps): Hono {
     const diff = findFileDiff(files, file);
     if (!diff) throw new HttpError(404, `${file} is not changed in this tour`);
     return c.json(diff);
+  });
+
+  app.get('/api/pr/:owner/:name/:pr/since', async (c) => {
+    const { repo, pr, key } = prParams(c);
+    const tour = requireTour(repo, pr);
+    const point = store.reviewPoint(repo, pr);
+    const none: SinceReview = { state: 'none' };
+    if (!point || point.headSha === tour.headSha) return c.json(none);
+    // An outdated tour is not what the user will review next, so there is nothing to compare.
+    const { headSha } = await github.pr(repo, pr);
+    if (headSha !== tour.headSha) return c.json(none);
+
+    const cacheKey = `${key}@${tour.headSha}@${point.headSha}@${point.at}`;
+    let answer = sinceCache.get(cacheKey);
+    if (!answer) {
+      try {
+        const [oldPr, newPr, between] = await Promise.all([
+          repos.diffText(repo, point.baseSha, point.headSha),
+          repos.diffText(repo, tour.baseSha, tour.headSha),
+          repos.diffHeads(repo, point.headSha, tour.headSha),
+        ]);
+        const { homes, undoneElsewhere } = compareSince(
+          tour,
+          parseDiff(oldPr),
+          parseDiff(newPr),
+          parseDiff(between),
+        );
+        answer = { state: 'ready', from: point, homes, undoneElsewhere };
+      } catch (err) {
+        console.error(`Comparing ${key} with the last review failed:\n${logDetail(err)}`);
+        const reason = err instanceof CommandError ? SINCE_GONE : SINCE_FAILED;
+        answer = { state: 'failed', from: point, reason };
+      }
+      sinceCache.set(cacheKey, answer);
+    }
+    return c.json(answer);
   });
 
   app.post('/api/pr/:owner/:name/:pr/seen', async (c) => {

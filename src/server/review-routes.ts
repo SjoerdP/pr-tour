@@ -68,6 +68,8 @@ const ThreadIdSchema = z.object({ threadId: z.string().regex(/^[\w-]{1,100}$/) }
 
 const ResolveBodySchema = z.object({ resolved: z.boolean() });
 
+const ReviewedBodySchema = z.object({ headSha: z.string() });
+
 const ProblemMarkBodySchema = z.object({
   key: z.string().min(1).max(4000),
   mark: z.enum(['real', 'not']).nullable(),
@@ -340,11 +342,23 @@ export function registerReviewRoutes(app: Hono, deps: ReviewRouteDeps): void {
       }
       const sent = drafts.map((d) => d.id);
       store.clearDrafts(repo, pr, sent);
+      // The next visit shows only what changed after this review.
+      store.saveReviewPoint(repo, pr, { headSha: tour.headSha, baseSha: tour.baseSha });
       const answer: SubmitResponse = { url, sent };
       return c.json(answer);
     } finally {
       submitting.delete(key);
     }
+  });
+
+  /** The user marks the tour as reviewed without sending a review on GitHub. */
+  app.post(`${PR}/reviewed`, async (c) => {
+    const { repo, pr } = prParams(c);
+    const { headSha } = await jsonBody(c, ReviewedBodySchema, 'reviewed mark');
+    const tour = requireTour(repo, pr);
+    requireSameHead(tour, headSha);
+    store.saveReviewPoint(repo, pr, { headSha: tour.headSha, baseSha: tour.baseSha });
+    return c.body(null, 204);
   });
 
   app.get(`${PR}/problems`, async (c) => {
