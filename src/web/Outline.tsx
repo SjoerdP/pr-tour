@@ -17,6 +17,11 @@ type Props = {
   tour: Tour;
   currentId: string;
   isSeen: (homeId: string) => boolean;
+  /**
+   * False for a home that has not changed since the last review, with "Only changes" on: the
+   * outline leaves it out (never the current one). Every home by default.
+   */
+  changed?: (homeId: string) => boolean;
   onSelect: (homeId: string) => void;
   /** Go to the first step of the previous or next flow; undefined when there is none. */
   previousFlow: (() => void) | undefined;
@@ -28,6 +33,8 @@ type ItemProps = {
   isSeen: (homeId: string) => boolean;
   onSelect: (homeId: string) => void;
 };
+
+const EVERY_HOME = () => true;
 
 /**
  * A card opened or shut by hand. The choice holds while the reader stays in the section
@@ -65,8 +72,21 @@ function stepProgress(
 }
 
 /** The tour's table of contents: foundations, then flows, then other changes. */
-export function Outline({ tour, currentId, isSeen, onSelect, previousFlow, nextFlow }: Props) {
-  const other = otherGroupsInOrder(tour);
+export function Outline({
+  tour,
+  currentId,
+  isSeen,
+  changed = EVERY_HOME,
+  onSelect,
+  previousFlow,
+  nextFlow,
+}: Props) {
+  // The items listed: the changed ones, and the current one wherever the reader is.
+  const listed = (homeId: string) => homeId === currentId || changed(homeId);
+  const foundations = tour.foundations.filter((f) => listed(f.id));
+  const other = otherGroupsInOrder(tour)
+    .map((g) => ({ ...g, items: g.items.filter((item) => listed(item.id)) }))
+    .filter((g) => g.items.length > 0);
   const itemProps = { currentId, isSeen, onSelect };
   const section = sectionOf(tour, currentId);
 
@@ -77,22 +97,31 @@ export function Outline({ tour, currentId, isSeen, onSelect, previousFlow, nextF
   const currentFlow = tour.flows.some((f) => f.id === section) ? section : null;
   const openFlow = flowChoice?.at === section ? flowChoice.value : currentFlow;
 
+  // Progress counts the changed homes only.
   const flowProgress = stepProgress(
-    tour.flows.flatMap((f) => f.steps),
+    tour.flows.flatMap((f) => f.steps).filter((s) => changed(s.id)),
     isSeen,
   );
   const otherProgress = progress(
-    other.flatMap((g) => g.items),
+    otherGroupsInOrder(tour)
+      .flatMap((g) => g.items)
+      .filter((item) => changed(item.id)),
     isSeen,
   );
 
   return (
     <nav className="outline" aria-label="Tour outline" {...keepsReviewOpen}>
-      {tour.foundations.length > 0 && (
+      {foundations.length > 0 && (
         <section className="outline-section">
-          <SectionHead title="Foundations" {...progress(tour.foundations, isSeen)} />
+          <SectionHead
+            title="Foundations"
+            {...progress(
+              tour.foundations.filter((f) => changed(f.id)),
+              isSeen,
+            )}
+          />
           <FoundationsCard
-            foundations={tour.foundations}
+            foundations={foundations}
             open={foundationsOpen}
             current={section === 'foundations'}
             onToggle={() => setFoundationsChoice({ at: section, value: !foundationsOpen })}
@@ -129,6 +158,7 @@ export function Outline({ tour, currentId, isSeen, onSelect, previousFlow, nextF
               number={i + 1}
               open={openFlow === flow.id}
               current={currentFlow === flow.id}
+              changed={changed}
               onToggle={() =>
                 setFlowChoice({ at: section, value: openFlow === flow.id ? null : flow.id })
               }
@@ -242,6 +272,7 @@ function FlowCard({
   number,
   open,
   current,
+  changed,
   onToggle,
   ...itemProps
 }: {
@@ -249,12 +280,21 @@ function FlowCard({
   number: number;
   open: boolean;
   current: boolean;
+  /** False for a step that has not changed since the last review, with "Only changes" on. */
+  changed: (homeId: string) => boolean;
   onToggle: () => void;
 } & ItemProps) {
   const bodyId = useId();
   // Steps after the last change are context: dimmed, below a divider.
   const lastChanged = lastChangedStepIndex(flow);
-  const { seen, total } = stepProgress(flow.steps, itemProps.isSeen);
+  const { seen, total } = stepProgress(
+    flow.steps.filter((s) => changed(s.id)),
+    itemProps.isSeen,
+  );
+  // With "Only changes" on, the unchanged steps (never the current one) fold into one button.
+  const [showAll, setShowAll] = useState(false);
+  const folded = flow.steps.filter((s) => s.id !== itemProps.currentId && !changed(s.id)).length;
+  const fold = !showAll && folded > 0;
 
   return (
     <div className={`card${current ? ' card-current' : ''}`}>
@@ -276,17 +316,19 @@ function FlowCard({
           <ul className="card-list">
             {flow.steps.map((step, i) => (
               <Fragment key={step.id}>
-                <Item
-                  id={step.id}
-                  title={step.title}
-                  number={i + 1}
-                  dot={step.homes.length > 0 ? 'changed' : 'unchanged'}
-                  risk={step.risk}
-                  sideEffects={step.sideEffects}
-                  afterChanges={i > lastChanged}
-                  {...itemProps}
-                />
-                {i === lastChanged && i < flow.steps.length - 1 && (
+                {(!fold || step.id === itemProps.currentId || changed(step.id)) && (
+                  <Item
+                    id={step.id}
+                    title={step.title}
+                    number={i + 1}
+                    dot={step.homes.length > 0 ? 'changed' : 'unchanged'}
+                    risk={step.risk}
+                    sideEffects={step.sideEffects}
+                    afterChanges={i > lastChanged}
+                    {...itemProps}
+                  />
+                )}
+                {!fold && i === lastChanged && i < flow.steps.length - 1 && (
                   <li role="separator" className="flow-end-divider">
                     no more changes
                   </li>
@@ -294,6 +336,15 @@ function FlowCard({
               </Fragment>
             ))}
           </ul>
+          {fold && (
+            <button
+              type="button"
+              className="link-button outline-unchanged"
+              onClick={() => setShowAll(true)}
+            >
+              {folded} unchanged {folded === 1 ? 'step' : 'steps'}
+            </button>
+          )}
         </div>
       )}
     </div>

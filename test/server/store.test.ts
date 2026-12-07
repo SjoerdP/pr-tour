@@ -431,7 +431,137 @@ describe('Store migration', () => {
     store.close();
 
     const check = new Database(path);
-    expect(check.pragma('user_version', { simple: true })).toBe(4);
+    expect(check.pragma('user_version', { simple: true })).toBe(5);
     check.close();
+  });
+});
+
+describe('review points', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const H1 = 'c'.repeat(40);
+  const H2 = 'd'.repeat(40);
+  const H3 = 'e'.repeat(40);
+
+  function countPoints(store: Store): number {
+    const db = (store as unknown as { db: Database.Database }).db;
+    return (db.prepare(`SELECT COUNT(*) AS n FROM review_points`).get() as { n: number }).n;
+  }
+
+  it('reviewPoint is null for a PR without points', () => {
+    const store = new Store(':memory:');
+    expect(store.reviewPoint('acme/loans', 7)).toBeNull();
+  });
+
+  it('saveReviewPoint saves a review point with the current time', () => {
+    const store = new Store(':memory:');
+    store.saveReviewPoint('acme/loans', 7, { headSha: A, baseSha: B });
+    const point = store.reviewPoint('acme/loans', 7);
+    expect(point).not.toBeNull();
+    const { at, ...rest } = point!;
+    expect(rest).toEqual({ kind: 'review', headSha: A, baseSha: B });
+    expect(new Date(at).toISOString()).toBe(at);
+  });
+
+  it('a second saveReviewPoint replaces the first', () => {
+    const store = new Store(':memory:');
+    store.saveReviewPoint('acme/loans', 7, { headSha: A, baseSha: B });
+    store.saveReviewPoint('acme/loans', 7, { headSha: H1, baseSha: B });
+    expect(store.reviewPoint('acme/loans', 7)).toMatchObject({ kind: 'review', headSha: H1 });
+    expect(countPoints(store)).toBe(1);
+  });
+
+  it('replacing a tour with one on a new head keeps the old head as a tour point', () => {
+    const store = new Store(':memory:');
+    store.saveTour(tour({ headSha: H1, baseSha: A }));
+    store.saveTour(tour({ headSha: H2, baseSha: B }));
+    const { at, ...rest } = store.reviewPoint('acme/loans', 7)!;
+    expect(rest).toEqual({ kind: 'tour', headSha: H1, baseSha: A });
+    expect(new Date(at).toISOString()).toBe(at);
+  });
+
+  it('saving a tour on the same head writes no tour point', () => {
+    const store = new Store(':memory:');
+    store.saveTour(tour({ headSha: H1, baseSha: A }));
+    store.saveTour(tour({ headSha: H1, baseSha: A, summary: 'Retry.' }));
+    expect(store.reviewPoint('acme/loans', 7)).toBeNull();
+    expect(countPoints(store)).toBe(0);
+  });
+
+  it('saving a tour on the same head keeps an earlier tour point', () => {
+    const store = new Store(':memory:');
+    store.saveTour(tour({ headSha: H1, baseSha: A }));
+    store.saveTour(tour({ headSha: H2, baseSha: A }));
+    store.saveTour(tour({ headSha: H2, baseSha: A, summary: 'Recheck.' }));
+    expect(store.reviewPoint('acme/loans', 7)).toMatchObject({ kind: 'tour', headSha: H1 });
+  });
+
+  it('a newer head moves the tour point to the head before it', () => {
+    const store = new Store(':memory:');
+    store.saveTour(tour({ headSha: H1, baseSha: A }));
+    store.saveTour(tour({ headSha: H2, baseSha: A }));
+    store.saveTour(tour({ headSha: H3, baseSha: A }));
+    expect(store.reviewPoint('acme/loans', 7)).toMatchObject({ kind: 'tour', headSha: H2 });
+    expect(countPoints(store)).toBe(1);
+  });
+
+  it('a broken stored tour does not stop a new tour from being saved', () => {
+    const store = new Store(':memory:');
+    store.saveTour(tour({ headSha: H1 }));
+    const db = (store as unknown as { db: Database.Database }).db;
+    db.prepare(`UPDATE tours SET json = '{"summary":1}'`).run();
+    store.saveTour(tour({ headSha: H2 }));
+    expect(store.getTour('acme/loans', 7)?.headSha).toBe(H2);
+    expect(store.reviewPoint('acme/loans', 7)).toBeNull();
+  });
+
+  it('a review point wins over a tour point', () => {
+    const store = new Store(':memory:');
+    store.saveTour(tour({ headSha: H1, baseSha: A }));
+    store.saveTour(tour({ headSha: H2, baseSha: A }));
+    store.saveReviewPoint('acme/loans', 7, { headSha: H3, baseSha: B });
+    expect(store.reviewPoint('acme/loans', 7)).toMatchObject({ kind: 'review', headSha: H3 });
+  });
+
+  it('repo case is ignored', () => {
+    const store = new Store(':memory:');
+    store.saveReviewPoint('Acme/Loans', 7, { headSha: A, baseSha: B });
+    expect(store.reviewPoint('acme/loans', 7)).toMatchObject({ kind: 'review', headSha: A });
+    store.saveTour(tour({ repo: 'ACME/loans', headSha: H1 }));
+    store.saveTour(tour({ repo: 'acme/LOANS', headSha: H2 }));
+    store.saveReviewPoint('acme/loans', 7, { headSha: H3, baseSha: B });
+    expect(countPoints(store)).toBe(2);
+  });
+
+  describe('on disk', () => {
+    let dir: string | undefined;
+    afterEach(() => {
+      if (dir) rmSync(dir, { recursive: true, force: true });
+      dir = undefined;
+    });
+
+    it('a schema-4 database migrates to 5 and keeps its tours', () => {
+      dir = mkdtempSync(join(tmpdir(), 'pr-tour-store-'));
+      const path = join(dir, 'pr-tour.db');
+      const t = tour();
+      const first = new Store(path);
+      first.saveTour(t);
+      first.close();
+      // Turn it back into a schema-4 database: the review points table is the only change.
+      const db = new Database(path);
+      db.exec(`DROP TABLE review_points`);
+      db.pragma('user_version = 4');
+      db.close();
+
+      const store = new Store(path);
+      expect(store.getTour('acme/loans', 7)).toEqual(t);
+      store.saveReviewPoint('acme/loans', 7, { headSha: A, baseSha: B });
+      expect(store.reviewPoint('acme/loans', 7)).toMatchObject({ kind: 'review', headSha: A });
+      store.close();
+
+      const check = new Database(path);
+      expect(check.pragma('user_version', { simple: true })).toBe(5);
+      check.close();
+    });
   });
 });

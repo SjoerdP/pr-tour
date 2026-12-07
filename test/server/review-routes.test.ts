@@ -79,7 +79,11 @@ const THREAD: ReviewThread = {
 
 type Fakes = {
   github: { inbox: Mock<GitHub['inbox']>; pr: Mock<GitHub['pr']> };
-  repos: { fileAt: Mock<RepoManager['fileAt']>; diffText: Mock<RepoManager['diffText']> };
+  repos: {
+    fileAt: Mock<RepoManager['fileAt']>;
+    diffText: Mock<RepoManager['diffText']>;
+    diffHeads: Mock<RepoManager['diffHeads']>;
+  };
   builder: { build: Mock<TourBuilder['build']> };
   review: {
     reviewState: Mock<ReviewGitHub['reviewState']>;
@@ -115,6 +119,7 @@ beforeEach(() => {
           Promise.resolve(fileText(sha === HEAD ? 'new' : 'old')),
         ),
       diffText: vi.fn<RepoManager['diffText']>().mockResolvedValue(DIFF),
+      diffHeads: vi.fn<RepoManager['diffHeads']>().mockResolvedValue(''),
     },
     builder: { build: vi.fn<TourBuilder['build']>() },
     review: {
@@ -587,6 +592,22 @@ describe('POST /review/submit', () => {
     expect(fakes.store.drafts('acme/greet', 7)).toEqual([late]);
   });
 
+  it('a sent review saves a review point at the tour head', async () => {
+    addReply();
+
+    const res = await api('/review/submit', {
+      method: 'POST',
+      body: { event: 'COMMENT', body: '', headSha: HEAD },
+    });
+
+    expect(res.status).toBe(200);
+    expect(fakes.store.reviewPoint('acme/greet', 7)).toMatchObject({
+      kind: 'review',
+      headSha: HEAD,
+      baseSha: BASE,
+    });
+  });
+
   it('submit failure → 502 with failedDraftId, drafts kept', async () => {
     captureErrorLog();
     const draft = addReply();
@@ -605,6 +626,7 @@ describe('POST /review/submit', () => {
       failedDraftId: draft.id,
     });
     expect(fakes.store.drafts('acme/greet', 7)).toEqual([draft]);
+    expect(fakes.store.reviewPoint('acme/greet', 7)).toBeNull();
   });
 
   it('a second submit while one is being sent is 409, and the lock is released after', async () => {
@@ -727,6 +749,46 @@ describe('POST /review/submit', () => {
     expect(fakes.review.submitReview).toHaveBeenCalledWith(
       expect.objectContaining({ commitOid: HEAD, drafts: [draft] }),
     );
+  });
+});
+
+describe('POST /reviewed', () => {
+  it('saves a review point at the tour head and base', async () => {
+    fakes.store.saveTour(greetTour());
+
+    const res = await api('/reviewed', { method: 'POST', body: { headSha: HEAD } });
+
+    expect(res.status).toBe(204);
+    expect(fakes.store.reviewPoint('acme/greet', 7)).toMatchObject({
+      kind: 'review',
+      headSha: HEAD,
+      baseSha: BASE,
+    });
+  });
+
+  it('a mark made on another head than the stored tour is 409 and saves nothing', async () => {
+    fakes.store.saveTour(greetTour());
+
+    const res = await api('/reviewed', { method: 'POST', body: { headSha: OLD_HEAD } });
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'The tour changed. Reload the page.' });
+    expect(fakes.store.reviewPoint('acme/greet', 7)).toBeNull();
+  });
+
+  it('without a tour is 404', async () => {
+    const res = await api('/reviewed', { method: 'POST', body: { headSha: HEAD } });
+
+    expect(res.status).toBe(404);
+    expect(fakes.store.reviewPoint('acme/greet', 7)).toBeNull();
+  });
+
+  it('a body without headSha is 400', async () => {
+    fakes.store.saveTour(greetTour());
+
+    const res = await api('/reviewed', { method: 'POST', body: {} });
+
+    expect(res.status).toBe(400);
   });
 });
 

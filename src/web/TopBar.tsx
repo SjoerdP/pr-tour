@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ClaudeCheckStatus, PrSummary } from '../shared/api.js';
+import type { ClaudeCheckStatus, PrSummary, SinceReview } from '../shared/api.js';
 import { progressHomeIds, type Analysis, type Tour } from '../shared/tour.js';
 import type { RevealPlace } from './code-lines.js';
 import { durationText } from './duration.js';
@@ -17,6 +17,11 @@ type Props = {
   pr: PrSummary;
   tour: Tour | null;
   isSeen: (homeId: string) => boolean;
+  /** What changed since the last review (null: no answer yet, or the request failed). */
+  since: SinceReview | null;
+  /** The "Only changes" switch, shown with a `ready` answer. */
+  onlyChanges: boolean;
+  onOnlyChanges: (on: boolean) => void;
   /** The PR overview is shown in place of the step. */
   overviewOpen: boolean;
   /** Opens or closes the overview. */
@@ -35,6 +40,8 @@ type Props = {
   /** Opens a home, or a file at a line: where the Review panel's items jump to. */
   onOpenHome: (homeId: string, at?: RevealPlace) => void;
   onJump: (file: string, line: number, at?: RevealPlace) => void;
+  /** After a review is sent or a review point is saved in the Review panel. */
+  onReviewed?: () => void;
 };
 
 /**
@@ -47,6 +54,9 @@ export function TopBar({
   pr,
   tour,
   isSeen,
+  since,
+  onlyChanges,
+  onOnlyChanges,
   overviewOpen,
   onOverview,
   aboutOpen,
@@ -56,6 +66,7 @@ export function TopBar({
   review,
   onOpenHome,
   onJump,
+  onReviewed,
 }: Props) {
   const panelId = useId();
   const reviewPanelId = useId();
@@ -136,6 +147,9 @@ export function TopBar({
         <a href={pr.url}>{pr.title}</a>
       </h1>
       {tour && <p className="topbar-meta">{status(tour, isSeen)}</p>}
+      {tour && since && (
+        <SinceLine tour={tour} since={since} on={onlyChanges} onChange={onOnlyChanges} />
+      )}
       {githubHref !== null && (
         <a
           className="button-link"
@@ -205,6 +219,7 @@ export function TopBar({
             onOpenHome={onOpenHome}
             onJump={onJump}
             onClose={closeReview}
+            {...(onReviewed && { onReviewed })}
           />
         </div>
       )}
@@ -322,6 +337,59 @@ function status(tour: Tour, isSeen: (homeId: string) => boolean): string {
   const seen = ids.filter(isSeen).length;
   const source = tour.source === 'author' ? 'notes by the author' : 'notes inferred by Claude';
   return `${flows} ${flows === 1 ? 'flow' : 'flows'} · ${seen} / ${ids.length} seen · ${source}`;
+}
+
+/**
+ * The changes since the last review: how many steps changed, with the "Only changes" switch;
+ * a note that nothing changed; or a note that the comparison failed, with the reason on hover.
+ * Nothing without a review point.
+ */
+function SinceLine({
+  tour,
+  since,
+  on,
+  onChange,
+}: {
+  tour: Tour;
+  since: SinceReview;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  if (since.state === 'none') return null;
+  if (since.state === 'failed') {
+    return (
+      <p className="topbar-since muted" title={since.reason}>
+        Could not compare with your last review. Showing the full tour.
+      </p>
+    );
+  }
+  if (Object.keys(since.homes).length === 0) {
+    return <p className="topbar-since">No steps changed since your last review.</p>;
+  }
+  const ids = progressHomeIds(tour);
+  const changed = ids.filter((id) => Object.hasOwn(since.homes, id)).length;
+  const what = since.from.kind === 'tour' ? 'Since your last tour' : 'Since your last review';
+  return (
+    <p className="topbar-since">
+      <span>
+        {`${what} (${shortDate(since.from.at)}) · ${changed} of ${ids.length} steps changed`}
+      </span>
+      <label className="since-switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={on}
+          onChange={(event) => onChange(event.target.checked)}
+        />{' '}
+        Only changes
+      </label>
+    </p>
+  );
+}
+
+/** A day as "Dec 3". */
+function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 /** What the code check found, under the check problems in About. */

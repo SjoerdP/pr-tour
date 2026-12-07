@@ -206,6 +206,30 @@ describe('RepoManager', () => {
     ]);
   });
 
+  it('diffHeads returns only what changed between two PR heads', async () => {
+    git('checkout', '-q', '--detach', head);
+    const first = commit({ 'repay.go': 'package loans\n\nfunc Repay() {}\n' }, 'add repay');
+    const second = commit(
+      { 'repay.go': 'package loans\n\nfunc Repay() {}\nfunc Refund() {}\n' },
+      'add refund',
+    );
+    git('update-ref', 'refs/pull/7/head', second);
+    git('checkout', '-q', 'main');
+    const m = manager();
+    await m.ensureWorktree(REPO, 7, base, second);
+
+    const files = parseDiff(await m.diffHeads(REPO, first, second));
+    expect(files.map((f) => f.path)).toEqual(['repay.go']);
+    const changed = files[0]?.hunks.flatMap((h) => h.lines.filter((l) => l.kind !== 'ctx'));
+    expect(changed).toEqual([{ kind: 'add', newNo: 4, text: 'func Refund() {}' }]);
+  });
+
+  it('diffHeads rejects a sha that is not a full sha', async () => {
+    const m = manager();
+    await expect(m.diffHeads(REPO, '--output=x', head)).rejects.toThrow(/sha/);
+    await expect(m.diffHeads(REPO, head, 'main')).rejects.toThrow(/sha/);
+  });
+
   it('mergeBase is where the PR branched, after the base branch moved on', async () => {
     const m = manager();
     await m.ensureWorktree(REPO, 7, base, head);

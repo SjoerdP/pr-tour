@@ -16,6 +16,8 @@ vi.mock('../../src/web/api.js', () => ({
   // The tour view loads the PR's review; these tests are not about it: it never arrives.
   getReview: () => new Promise(() => {}),
   getProblems: vi.fn(),
+  // No review point answer arrives: the full tour.
+  getSince: () => new Promise(() => {}),
   getRepoSettings: () => new Promise(() => {}),
 }));
 

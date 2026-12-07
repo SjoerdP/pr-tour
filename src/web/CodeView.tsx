@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
+import type { HomeSince } from '../shared/api.js';
 import type { FileDiff } from '../shared/diff.js';
 import type { PlacedProblem } from '../shared/problems.js';
 import {
@@ -23,6 +24,7 @@ import {
   callMatches,
   draftRows,
   focusRows,
+  heldRows,
   problemRows,
   rowOf,
   rowOwners,
@@ -86,6 +88,11 @@ export type CodeViewProps = {
   readOnly?: boolean;
   /** Bind n, p and f. False for a second code view, so it leaves them to the main one. */
   keys?: boolean;
+  /**
+   * What is new in this home since the last review, when "Only changes" is on and the home
+   * changed: its new rows are marked, its other changed rows dimmed.
+   */
+  since?: HomeSince;
 };
 
 /** The whole file of a home: changes and the focus open, unchanged code folded. */
@@ -105,6 +112,7 @@ export function CodeView({
   review,
   readOnly = false,
   keys = true,
+  since,
 }: CodeViewProps) {
   const { load, tokens } = useCodeFile(repo, pr, tour, file, plain);
 
@@ -149,6 +157,7 @@ export function CodeView({
         review={review}
         readOnly={readOnly}
         keys={keys}
+        since={since}
       />
     );
   }
@@ -174,6 +183,7 @@ type FileCodeProps = {
   review: ReviewState;
   readOnly: boolean;
   keys: boolean;
+  since: HomeSince | undefined;
 };
 
 function threadsOn(threads: ReviewThread[], path: string): ReviewThread[] {
@@ -198,6 +208,7 @@ function FileCode({
   review,
   readOnly,
   keys,
+  since,
 }: FileCodeProps) {
   const rows = useMemo(() => buildRows(file.newText, file.oldText, file.diff?.hunks ?? []), [file]);
   const blocks = useMemo(() => changeBlocks(rows), [rows]);
@@ -205,6 +216,18 @@ function FileCode({
   const owners = useMemo(
     () => rowOwners(tour, rows, file.path, file.oldPath),
     [tour, rows, file.path, file.oldPath],
+  );
+  const sinceAt = useMemo(
+    () =>
+      since
+        ? sinceClasses(
+            rows,
+            heldRows(tour, homeId, rows, file.path, file.oldPath),
+            since,
+            file.path,
+          )
+        : [],
+    [tour, rows, homeId, since, file.path, file.oldPath],
   );
   const calls = useMemo(() => stepCalls(tour, homeId, file.path), [tour, homeId, file.path]);
   const marksAt = useMemo(() => stepMarks(tour, homeId, file.path), [tour, homeId, file.path]);
@@ -591,6 +614,7 @@ function FileCode({
                     focusFirst={i === focusRange?.[0]}
                     focusLast={i === focusRange?.[1]}
                     selected={selected}
+                    since={sinceAt[i]}
                     showOld={showOld}
                     calls={inFocus && row.newNo !== undefined ? calls : NO_CALLS}
                     sites={inFocus && row.newNo !== undefined ? sites : undefined}
@@ -630,6 +654,32 @@ function FileCode({
       </div>
     </>
   );
+}
+
+type SinceClass = 'code-new-since' | 'code-old-since';
+
+/**
+ * The since-review class of each row: `code-new-since` for an added or deleted row the home
+ * holds (`held`) that is new since the last review, `code-old-since` for its other changed
+ * rows. Context rows and rows the home does not hold get none.
+ */
+function sinceClasses(
+  rows: Row[],
+  held: boolean[],
+  since: HomeSince,
+  path: string,
+): Array<SinceClass | undefined> {
+  const lines = since.files[path];
+  const added = new Set(lines?.added);
+  const deleted = new Set(lines?.deleted);
+  return rows.map((row, i) => {
+    if (!held[i]) return undefined;
+    const isNew =
+      row.kind === 'add'
+        ? row.newNo !== undefined && added.has(row.newNo)
+        : row.oldNo !== undefined && deleted.has(row.oldNo);
+    return isNew ? 'code-new-since' : 'code-old-since';
+  });
 }
 
 /** How long a revealed row stays marked: as long as its fade in the stylesheet. */
@@ -806,6 +856,8 @@ type CodeRowProps = {
   focusLast: boolean;
   /** Picked for a comment. */
   selected: boolean;
+  /** New since the last review, or a change of this home that is not. */
+  since: SinceClass | undefined;
   /** False when the file has no old side (an added file). */
   showOld: boolean;
   calls: CallRef[];
@@ -881,6 +933,7 @@ function CodeRow({
   focusFirst,
   focusLast,
   selected,
+  since,
   showOld,
   calls,
   sites,
@@ -909,7 +962,7 @@ function CodeRow({
     : '';
   return (
     <div
-      className={`code-row code-${row.kind}${focus}${selected ? ' code-selected' : ''}`}
+      className={`code-row code-${row.kind}${focus}${selected ? ' code-selected' : ''}${since ? ` ${since}` : ''}`}
       data-row={index}
     >
       {/* Deleted lines are commented on the old side, all others on the new side. */}

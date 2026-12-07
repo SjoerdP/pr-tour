@@ -9,7 +9,7 @@ import {
 } from '../shared/review.js';
 import type { PlacedProblem } from '../shared/problems.js';
 import type { Row } from '../shared/rows.js';
-import type { CallRef, CallSite, Tour } from '../shared/tour.js';
+import type { CallRef, CallSite, Range, Tour } from '../shared/tour.js';
 import { homeRanges, homesInOrder, homeTitle } from './homes.js';
 
 /** Head line numbers, or base line numbers with `side: 'old'` (deleted lines). */
@@ -64,15 +64,36 @@ export function rowOwners(
   );
   return rows.map((row) => {
     if (row.kind === 'ctx') return undefined;
-    const found = claims.find(({ range }) => {
-      if ('whole' in range) return true;
-      if (row.kind === 'add') {
-        return range.side === 'new' && range.file === path && within(row.newNo, range);
-      }
-      return range.side === 'old' && range.file === oldPath && within(row.oldNo, range);
-    });
-    return found?.owner;
+    return claims.find(({ range }) => rangeHolds(range, row, path, oldPath))?.owner;
   });
+}
+
+/**
+ * For each row, whether `homeId` holds it: a changed row in one of its ranges, by the rule of
+ * `rowOwners`. Unlike `rowOwners` it does not stop at the first home: a row two homes share
+ * is held by both.
+ */
+export function heldRows(
+  tour: Tour,
+  homeId: string,
+  rows: Row[],
+  path: string,
+  oldPath: string,
+): boolean[] {
+  const home = homesInOrder(tour).find((h) => h.id === homeId);
+  const ranges = home ? homeRanges(home).filter((r) => r.file === path || r.file === oldPath) : [];
+  return rows.map(
+    (row) => row.kind !== 'ctx' && ranges.some((range) => rangeHolds(range, row, path, oldPath)),
+  );
+}
+
+/** Whether `range` holds a changed row: added rows by `new` ranges of `path`, deleted rows by `old` ranges of `oldPath`. */
+function rangeHolds(range: Range, row: Row, path: string, oldPath: string): boolean {
+  if ('whole' in range) return true;
+  if (row.kind === 'add') {
+    return range.side === 'new' && range.file === path && within(row.newNo, range);
+  }
+  return range.side === 'old' && range.file === oldPath && within(row.oldNo, range);
 }
 
 function within(no: number | undefined, range: { start: number; end: number }): boolean {

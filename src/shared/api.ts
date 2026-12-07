@@ -77,6 +77,38 @@ export type RepoSettings = {
   claudeCheck: boolean;
 };
 
+/**
+ * A point the user reviewed a PR at. `review` is saved when they submit a review in pr-tour;
+ * `tour` is the head of the tour that a tour on a newer head replaced.
+ */
+export type ReviewPoint = {
+  kind: 'review' | 'tour';
+  headSha: string;
+  baseSha: string;
+  /** ISO time. */
+  at: string;
+};
+
+/** The lines of one home that are new since the review point. */
+export type HomeSince = {
+  /** By head path (`FileDiff.path`): the head lines of new added lines and the base lines of new deleted lines. */
+  files: Record<string, { added: number[]; deleted: number[] }>;
+  /** Lines changed at the review point that this PR no longer changes, placed on this home. */
+  undone: number;
+};
+
+export type SinceReview =
+  | { state: 'none' } // no point, point equals the tour head, or the tour is outdated
+  | {
+      state: 'ready';
+      from: ReviewPoint;
+      /** Only homes with at least one new line or undone line, by id. */
+      homes: Record<string, HomeSince>;
+      /** Undone lines that belong to no home. */
+      undoneElsewhere: number;
+    }
+  | { state: 'failed'; from: ReviewPoint; reason: string };
+
 /** What the user said about a possible problem: it is real, or it is not. */
 export type ProblemMark = 'real' | 'not';
 

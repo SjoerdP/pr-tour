@@ -1,9 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HomeSince } from '../../src/shared/api.js';
 import type { FileDiff } from '../../src/shared/diff.js';
 import type { CallSite, FlowLink, Tour } from '../../src/shared/tour.js';
 import * as api from '../../src/web/api.js';
 import { CodeView } from '../../src/web/CodeView.js';
+import { homesInOrder } from '../../src/web/homes.js';
+import { Peek } from '../../src/web/Peek.js';
+import { StepPane } from '../../src/web/StepPane.js';
 import { fakeReview } from './review-fake.js';
 
 vi.mock('../../src/web/api.js', async (importOriginal) => ({
@@ -700,5 +704,188 @@ describe('the "→ step N" badges', () => {
   it("no badge in a quick look, which is not the step's own code", async () => {
     await show(tourWith([link('F1.S2', 6)], [feeSite]), false);
     expect(badge(/step 2/)).toBeNull();
+  });
+});
+
+describe('new since the last review', () => {
+  /**
+   * Three changes in one file: lines 17 and 42 belong to the step, line 5 to no home. Since
+   * the last review only old line 17 and new line 42 are new.
+   */
+  function serveThree() {
+    serve(
+      modified('src/repay.ts', [
+        replaceHunk(5, 'old five', 'new five'),
+        replaceHunk(17, 'old seventeen', 'new seventeen'),
+        replaceHunk(42, 'old forty-two', 'new forty-two'),
+      ]),
+      {
+        [`${HEAD}:src/repay.ts`]: lines(50, {
+          5: 'new five',
+          17: 'new seventeen',
+          42: 'new forty-two',
+        }),
+        [`${BASE}:src/repay.ts`]: lines(50, {
+          5: 'old five',
+          17: 'old seventeen',
+          42: 'old forty-two',
+        }),
+      },
+    );
+    const tour = makeTour();
+    tour.flows[0]!.steps[0] = {
+      ...tour.flows[0]!.steps[0]!,
+      startLine: 17,
+      endLine: 42,
+      homes: [
+        { file: 'src/repay.ts', side: 'new', start: 17, end: 42 },
+        { file: 'src/repay.ts', side: 'old', start: 17, end: 42 },
+      ],
+    };
+    return tour;
+  }
+
+  function rowOf(text: string): HTMLElement {
+    return screen.getByText(text).closest<HTMLElement>('.code-row')!;
+  }
+
+  const SINCE = { files: { 'src/repay.ts': { added: [42], deleted: [17] } }, undone: 0 };
+
+  it('marks new rows of the home, dims its other changed rows, and leaves the rest', async () => {
+    renderView({ tour: serveThree(), focus: { start: 17, end: 42 }, since: SINCE });
+    await screen.findByText('new forty-two');
+
+    expect(rowOf('new forty-two').classList).toContain('code-new-since');
+    expect(rowOf('old seventeen').classList).toContain('code-new-since');
+    expect(rowOf('new seventeen').classList).toContain('code-old-since');
+    expect(rowOf('old forty-two').classList).toContain('code-old-since');
+    // A change of no home, and context rows, get neither.
+    for (const text of ['new five', 'old five', 'line 18']) {
+      expect(rowOf(text).classList).not.toContain('code-new-since');
+      expect(rowOf(text).classList).not.toContain('code-old-since');
+    }
+  });
+
+  it('a home listed without lines of this file: all its changed rows are dimmed', async () => {
+    renderView({
+      tour: serveThree(),
+      focus: { start: 17, end: 42 },
+      since: { files: {}, undone: 0 },
+    });
+    await screen.findByText('new forty-two');
+    expect(rowOf('new forty-two').classList).toContain('code-old-since');
+    expect(document.querySelector('.code-new-since')).toBeNull();
+  });
+
+  it('marks a new row of the home shown, also when an earlier home holds it too', async () => {
+    const tour = serveThree();
+    // A second flow whose step holds the same lines: the first flow's step is the row's owner.
+    const shared = { ...tour.flows[0]!.steps[0]!, id: 'F2.S1', title: 'Repay early' };
+    tour.flows.push({ ...tour.flows[0]!, id: 'F2', title: 'Repay early', steps: [shared] });
+    renderView({ tour, homeId: 'F2.S1', focus: { start: 17, end: 42 }, since: SINCE });
+    await screen.findByText('new forty-two');
+
+    expect(rowOf('new forty-two').classList).toContain('code-new-since');
+    expect(rowOf('old seventeen').classList).toContain('code-new-since');
+    expect(rowOf('new seventeen').classList).toContain('code-old-since');
+    expect(rowOf('new five').classList).not.toContain('code-old-since');
+  });
+
+  it('a whole-file range holds every changed row of the file', async () => {
+    const tour = serveThree();
+    tour.flows[0]!.steps[0]!.homes = [{ file: 'src/repay.ts', whole: true }];
+    renderView({ tour, focus: { start: 17, end: 42 }, since: SINCE });
+    await screen.findByText('new forty-two');
+
+    expect(rowOf('new forty-two').classList).toContain('code-new-since');
+    expect(rowOf('new five').classList).toContain('code-old-since');
+  });
+
+  it('a peek marks the new rows of its step', async () => {
+    const tour = serveThree();
+    render(
+      <Peek
+        repo="acme/loans"
+        pr={42}
+        tour={tour}
+        flow={tour.flows[0]!}
+        stepId="F1.S1"
+        line={null}
+        seen={false}
+        keys={false}
+        review={fakeReview()}
+        onMove={vi.fn()}
+        onMarkSeen={vi.fn()}
+        onOpenInTour={vi.fn()}
+        onClose={vi.fn()}
+        sinceOf={(id) => (id === 'F1.S1' ? SINCE : undefined)}
+      />,
+    );
+    await screen.findByText('new forty-two');
+    expect(rowOf('new forty-two').classList).toContain('code-new-since');
+    expect(rowOf('new seventeen').classList).toContain('code-old-since');
+  });
+
+  it('without since, no row is marked', async () => {
+    renderView({ tour: serveThree(), focus: { start: 17, end: 42 } });
+    await screen.findByText('new forty-two');
+    expect(document.querySelector('.code-new-since, .code-old-since')).toBeNull();
+  });
+});
+
+describe('the undone note', () => {
+  function renderStep(since?: HomeSince) {
+    serve(modified('src/repay.ts', [replaceHunk(5, 'old five', 'new five')]), {
+      [`${HEAD}:src/repay.ts`]: lines(10, { 5: 'new five' }),
+      [`${BASE}:src/repay.ts`]: lines(10, { 5: 'old five' }),
+    });
+    const tour = makeTour();
+    const home = homesInOrder(tour).find((h) => h.id === 'F1.S1')!;
+    render(
+      <StepPane
+        repo="acme/loans"
+        pr={42}
+        tour={tour}
+        home={home}
+        jump={null}
+        reveal={null}
+        onJump={vi.fn()}
+        onShowLine={vi.fn()}
+        onRevealLine={vi.fn()}
+        onBack={vi.fn()}
+        onOpenHome={vi.fn()}
+        onOpenMap={vi.fn()}
+        nav={{
+          previousStep: undefined,
+          nextStep: vi.fn(),
+          previousFlow: undefined,
+          nextFlow: undefined,
+        }}
+        review={fakeReview()}
+        {...(since && { since })}
+      />,
+    );
+  }
+
+  it('says how many lines from the last review are no longer changed', async () => {
+    renderStep({ files: {}, undone: 3 });
+    expect(screen.getByText('3 lines from your last review are no longer changed.')).toBeTruthy();
+    await screen.findByText('new five');
+  });
+
+  it('says it for one line', async () => {
+    renderStep({ files: {}, undone: 1 });
+    expect(screen.getByText('1 line from your last review is no longer changed.')).toBeTruthy();
+    await screen.findByText('new five');
+  });
+
+  it('no note with nothing undone, or without since', async () => {
+    renderStep({ files: {}, undone: 0 });
+    expect(screen.queryByText(/no longer changed/)).toBeNull();
+    await screen.findByText('new five');
+    cleanup();
+    renderStep();
+    expect(screen.queryByText(/no longer changed/)).toBeNull();
+    await screen.findByText('new five');
   });
 });

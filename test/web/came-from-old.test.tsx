@@ -14,6 +14,8 @@ vi.mock('../../src/web/api.js', async (importActual) => ({
   markSeen: vi.fn(),
   getReview: () => new Promise(() => {}),
   getProblems: () => new Promise(() => {}),
+  // No review point answer arrives: the full tour.
+  getSince: () => new Promise(() => {}),
   getRepoSettings: () => new Promise(() => {}),
 }));
 

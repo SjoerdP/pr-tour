@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { PlacedProblem } from '../shared/problems.js';
 import { isOlderDraft, type Draft, type ReviewEvent, type ReviewThread } from '../shared/review.js';
 import type { Tour } from '../shared/tour.js';
+import { markReviewed } from './api.js';
 import type { RevealPlace } from './code-lines.js';
 import { errorText } from './errors.js';
 import { homeAt, homeFile, homeTitle, unseenForReview } from './homes.js';
@@ -28,6 +29,8 @@ type Props = {
   /** Opens a file at a line, for places no home owns (the code view's jump). */
   onJump: (file: string, line: number, at?: RevealPlace) => void;
   onClose: () => void;
+  /** After a review is sent or a review point is saved: what changed since then is new. */
+  onReviewed?: () => void;
 };
 
 const EVENTS: Array<{ event: ReviewEvent; label: string }> = [
@@ -37,6 +40,8 @@ const EVENTS: Array<{ event: ReviewEvent; label: string }> = [
 ];
 
 const OWN_PR_REASON = "You can't approve your own PR on GitHub.";
+
+const SAVED_TEXT = 'Saved. Next time, pr-tour shows what changed after this point.';
 
 /** A place in the code: what the panel shows and where a click goes. */
 type Place = { path: string; side: 'new' | 'old' | null; start: number; end: number };
@@ -122,7 +127,8 @@ function ProblemRow({
 /**
  * The review: pending drafts and unresolved threads (each opens its place), a summary, the
  * event, and Submit. Approving with possible problems that are not marked, problems marked
- * real, or unseen items first lists them. Nothing reaches GitHub before Submit.
+ * real, or unseen items first lists them. Nothing reaches GitHub before Submit. "Done
+ * reviewing" saves a review point without posting anything.
  */
 export function ReviewPanel({
   review,
@@ -133,6 +139,7 @@ export function ReviewPanel({
   onOpenHome,
   onJump,
   onClose,
+  onReviewed,
 }: Props) {
   const reasonId = useId();
   const groupName = useId();
@@ -140,6 +147,17 @@ export function ReviewPanel({
   const heading = useRef<HTMLHeadingElement>(null);
   const [sent, setSent] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // "Done reviewing": saving, saved (until the panel closes or the tour changes), or failed.
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const tourKey = `${tour.headSha} ${tour.createdAt}`;
+  const [savedFor, setSavedFor] = useState(tourKey);
+  if (savedFor !== tourKey) {
+    setSavedFor(tourKey);
+    setSaved(false);
+    setSaveError(null);
+  }
 
   const own = review.viewerIsAuthor;
   // On their own PR the author can only comment, whatever was picked before.
@@ -223,7 +241,25 @@ export function ReviewPanel({
     const result = await review.submit(chosen, body, tour.headSha);
     if (result) {
       setSent(result.url);
+      setSaved(false);
       onTextChange({ event: 'COMMENT', body: '' });
+      onReviewed?.();
+    }
+  }
+
+  /** Saves a review point at the tour's head. Nothing goes to GitHub. */
+  async function done() {
+    setSaving(true);
+    setSaved(false);
+    setSaveError(null);
+    try {
+      await markReviewed(tour.repo, tour.pr, tour.headSha);
+      setSaved(true);
+      onReviewed?.();
+    } catch (err) {
+      setSaveError(errorText(err));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -423,6 +459,16 @@ export function ReviewPanel({
           {submitError.message}
         </p>
       )}
+      {saveError !== null && (
+        <p className="error" role="alert">
+          Could not save the review point: {saveError}
+        </p>
+      )}
+      {saved && (
+        <p className="review-sent" role="status">
+          {SAVED_TEXT}
+        </p>
+      )}
       <div className="review-actions">
         <button
           type="button"
@@ -431,6 +477,14 @@ export function ReviewPanel({
           onClick={() => void submit()}
         >
           {remind ? 'Approve anyway' : 'Submit review'}
+        </button>
+        <button
+          type="button"
+          // Same rule as submit, less the summary: a review point needs none.
+          disabled={review.submitting || saving}
+          onClick={() => void done()}
+        >
+          Done reviewing
         </button>
         {missing !== null && sent === null && <span className="muted">{missing}</span>}
       </div>

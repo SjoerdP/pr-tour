@@ -14,11 +14,12 @@ import {
   type PrSummary,
 } from '../../src/server/github.js';
 import { Jobs } from '../../src/server/jobs.js';
+import { compareSince } from '../../src/server/since.js';
 import type { ProblemsGitHub } from '../../src/server/problems-github.js';
 import type { RepoManager } from '../../src/server/repo.js';
 import type { ReviewGitHub } from '../../src/server/review-github.js';
 import { Store, StoreError } from '../../src/server/store.js';
-import type { InboxResponse, Job, PrResponse } from '../../src/shared/api.js';
+import type { InboxResponse, Job, PrResponse, SinceReview } from '../../src/shared/api.js';
 import type { FileDiff } from '../../src/shared/diff.js';
 import type { CiStatus } from '../../src/shared/review.js';
 import type { Tour } from '../../src/shared/tour.js';
@@ -96,7 +97,11 @@ function greetTour(headSha = HEAD): Tour {
 
 type Fakes = {
   github: { inbox: Mock<GitHub['inbox']>; pr: Mock<GitHub['pr']> };
-  repos: { fileAt: Mock<RepoManager['fileAt']>; diffText: Mock<RepoManager['diffText']> };
+  repos: {
+    fileAt: Mock<RepoManager['fileAt']>;
+    diffText: Mock<RepoManager['diffText']>;
+    diffHeads: Mock<RepoManager['diffHeads']>;
+  };
   builder: { build: Mock<TourBuilder['build']> };
   review: {
     reviewState: Mock<ReviewGitHub['reviewState']>;
@@ -125,6 +130,7 @@ beforeEach(() => {
     repos: {
       fileAt: vi.fn<RepoManager['fileAt']>().mockResolvedValue('file text\n'),
       diffText: vi.fn<RepoManager['diffText']>().mockResolvedValue(DIFF),
+      diffHeads: vi.fn<RepoManager['diffHeads']>().mockResolvedValue(''),
     },
     builder: { build: vi.fn<TourBuilder['build']>().mockResolvedValue(greetTour()) },
     review: {
@@ -859,6 +865,101 @@ describe('GET /api/pr/:owner/:name/:pr/diff', () => {
     const res = await api('/api/pr/acme/greet/7/diff');
 
     expect(res.status).toBe(400);
+  });
+});
+
+describe('GET /api/pr/:owner/:name/:pr/since', () => {
+  /** The head of the last review: a push before the tour's head. */
+  const POINT_HEAD = 'd'.repeat(40);
+
+  beforeEach(() => fakes.store.saveTour(greetTour()));
+
+  /** At the review point the PR changed nothing yet, so all of the tour's diff is new. */
+  function reviewedBefore() {
+    fakes.store.saveReviewPoint('acme/greet', 7, { headSha: POINT_HEAD, baseSha: BASE });
+    fakes.repos.diffText.mockImplementation((_repo, _base, head) =>
+      Promise.resolve(head === POINT_HEAD ? '' : DIFF),
+    );
+    fakes.repos.diffHeads.mockResolvedValue(DIFF);
+  }
+
+  const since = async () => json<SinceReview>(await api('/api/pr/acme/greet/7/since'));
+
+  it('is none without a review point', async () => {
+    expect(await since()).toEqual({ state: 'none' });
+    expect(fakes.repos.diffHeads).not.toHaveBeenCalled();
+  });
+
+  it('is none when the review point is the tour head', async () => {
+    fakes.store.saveReviewPoint('acme/greet', 7, { headSha: HEAD, baseSha: BASE });
+
+    expect(await since()).toEqual({ state: 'none' });
+    expect(fakes.repos.diffHeads).not.toHaveBeenCalled();
+  });
+
+  it('is none when the PR head moved past the tour', async () => {
+    reviewedBefore();
+    fakes.github.pr.mockResolvedValue(summary('acme/greet', 7, { headSha: NEWER_HEAD }));
+
+    expect(await since()).toEqual({ state: 'none' });
+    expect(fakes.github.pr).toHaveBeenCalledWith('acme/greet', 7);
+    expect(fakes.repos.diffHeads).not.toHaveBeenCalled();
+  });
+
+  it('is ready with the new lines per home', async () => {
+    reviewedBefore();
+    const point = fakes.store.reviewPoint('acme/greet', 7);
+    const want = compareSince(greetTour(), [], parseDiff(DIFF), parseDiff(DIFF));
+    expect(Object.keys(want.homes).length).toBeGreaterThan(0);
+
+    expect(await since()).toEqual({
+      state: 'ready',
+      from: point,
+      homes: want.homes,
+      undoneElsewhere: want.undoneElsewhere,
+    });
+    expect(fakes.repos.diffText).toHaveBeenCalledWith('acme/greet', BASE, POINT_HEAD);
+    expect(fakes.repos.diffText).toHaveBeenCalledWith('acme/greet', BASE, HEAD);
+    expect(fakes.repos.diffHeads).toHaveBeenCalledWith('acme/greet', POINT_HEAD, HEAD);
+  });
+
+  it('keeps a ready answer for the same tour and point', async () => {
+    reviewedBefore();
+
+    const first = await since();
+    const second = await since();
+
+    expect(second).toEqual(first);
+    expect(fakes.repos.diffHeads).toHaveBeenCalledTimes(1);
+  });
+
+  it('is failed with a short reason when git cannot find the review commit', async () => {
+    const log = captureErrorLog();
+    reviewedBefore();
+    fakes.repos.diffHeads.mockRejectedValue(
+      new CommandError('git', ['diff', POINT_HEAD, HEAD], {
+        code: 128,
+        stdout: '',
+        stderr: `fatal: bad object ${POINT_HEAD}\n`,
+      }),
+    );
+
+    expect(await since()).toEqual({
+      state: 'failed',
+      from: fakes.store.reviewPoint('acme/greet', 7),
+      reason: 'The commit of your last review is no longer available.',
+    });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('bad object'));
+  });
+
+  it('without a tour is 404', async () => {
+    fakes.store.close();
+    fakes.store = new Store(':memory:');
+    app = makeApp();
+
+    const res = await api('/api/pr/acme/greet/7/since');
+
+    expect(res.status).toBe(404);
   });
 });
 

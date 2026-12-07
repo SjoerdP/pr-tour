@@ -194,36 +194,53 @@ function callLink(flow: Flow, step: Step, no: number): Found | null {
   return null;
 }
 
-/** True for the first step of a flow: where `[` and `]` land. */
-function isFlowStart(home: Home): boolean {
-  return home.kind === 'step' && home.flow.steps[0]?.id === home.id;
+/** The section a home is in, for `[` and `]`: the foundations, one flow, or the other changes. */
+function sectionOf(home: Home): string {
+  return home.kind === 'step' ? `flow ${home.flow.id}` : home.kind;
 }
 
 /**
  * Where `]` goes from `currentId`: the first step of the next flow. After the last flow it
  * is the first other-changes item; from a foundation, the first flow. Undefined from other
- * changes, or when there is nothing further.
+ * changes, or when there is nothing further. With `changed`, only those homes count: it
+ * goes to the first changed home of the next section that has one.
  */
-export function nextFlowStart(homes: Home[], currentId: string): string | undefined {
+export function nextFlowStart(
+  homes: Home[],
+  currentId: string,
+  changed: (homeId: string) => boolean = () => true,
+): string | undefined {
   const index = homes.findIndex((h) => h.id === currentId);
-  if (index === -1 || homes[index]!.kind === 'other') return undefined;
-  return homes.slice(index + 1).find((h) => isFlowStart(h) || h.kind === 'other')?.id;
+  const current = homes[index];
+  if (current === undefined || current.kind === 'other') return undefined;
+  const section = sectionOf(current);
+  return homes
+    .slice(index + 1)
+    .find((h) => h.kind !== 'foundation' && sectionOf(h) !== section && changed(h.id))?.id;
 }
 
 /**
  * Where `[` goes from `currentId`: the first step of the previous flow. From the first flow
  * it is the last foundation; from other changes, the last flow. Undefined from a foundation.
+ * With `changed`, only those homes count: it goes to the first changed step of the previous
+ * flow that has one, or the last changed foundation.
  */
-export function previousFlowStart(homes: Home[], currentId: string): string | undefined {
+export function previousFlowStart(
+  homes: Home[],
+  currentId: string,
+  changed: (homeId: string) => boolean = () => true,
+): string | undefined {
   const current = homes.find((h) => h.id === currentId);
   if (current === undefined || current.kind === 'foundation') return undefined;
-  // Where the current flow (or the other changes) begins: look back from there.
-  const sectionStart =
-    current.kind === 'step'
-      ? homes.findIndex((h) => h.id === current.flow.steps[0]?.id)
-      : homes.findIndex((h) => h.kind === 'other');
-  return homes.slice(0, sectionStart).findLast((h) => isFlowStart(h) || h.kind === 'foundation')
-    ?.id;
+  // Where the current section begins: look back from there.
+  const section = sectionOf(current);
+  const before = homes.slice(
+    0,
+    homes.findIndex((h) => sectionOf(h) === section),
+  );
+  const last = before.findLast((h) => changed(h.id));
+  if (last?.kind !== 'step') return last?.id;
+  return before.find((h) => sectionOf(h) === sectionOf(last) && changed(h.id))?.id;
 }
 
 /** The file a home's code view opens. */

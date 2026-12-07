@@ -162,8 +162,13 @@ are lost.
 
 - **Small fix (wanted):** match seen marks on the step's code hash alone, not on id plus hash.
   A step whose code is unchanged keeps its mark wherever it moves; a step whose lines changed
-  loses it, which is right. Fix the store comment that already claims matching by hash. This
-  gives most of "what changed since my last look" for free.
+  loses it, which is right. Fix the store comment that already claims matching by hash. Still
+  open.
+- **Done (2026-12-07):** "what changed since my last look" now has its own mode. After a
+  rebuild, the **Only changes** switch shows only the steps that changed since your last
+  review in pr-tour, and marks the new lines. See
+  `docs/superpowers/specs/2026-12-07-since-last-review-design.md`. The seen-marks fix above is
+  separate and still open.
 - **Experiment (later, measure first):** give Claude the old tour as a hint ("keep this order
   where it still fits"), so flows stay recognisable and more marks survive. Compare 3 builds
   with and without the hint on the same commit; the hint can also lock in a wrong order.

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { HomeSince } from '../shared/api.js';
 import type { PlacedProblem } from '../shared/problems.js';
 import { getRepoSettings, setRepoSettings } from './api.js';
 import { BuildStatus } from './BuildStatus.js';
@@ -25,6 +26,7 @@ import { useKeys } from './useKeys.js';
 import { useProblems } from './useProblems.js';
 import { useReview } from './useReview.js';
 import { useSeenMarks } from './useSeenMarks.js';
+import { useSinceReview } from './useSinceReview.js';
 import { useTourBuild } from './useTourBuild.js';
 
 const NO_MARKS: Record<string, string> = {};
@@ -51,6 +53,8 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
     markLeft,
     error: seenError,
   } = useSeenMarks(repo, pr, tour, data?.seen ?? NO_MARKS);
+  // What changed since the last review; with "Only changes" on, j/k and the outline skip the rest.
+  const since = useSinceReview(repo, pr, tour);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [jump, setJump] = useState<{ file: string; line: number } | null>(null);
   // The flow map over the step pane: shown only while the current home is a step.
@@ -82,16 +86,37 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
   // do not move the reader.
   const tourKey = tour ? `${tour.headSha} ${tour.createdAt}` : null;
   const [shownTourKey, setShownTourKey] = useState<string | null>(null);
+  // Where the tour opened, to tell whether the reader has moved since.
+  const [opening, setOpening] = useState<{ homeId: string | null; overview: boolean } | null>(null);
   if (shownTourKey !== tourKey) {
     setShownTourKey(tourKey);
     setMapOpen(false);
     setMapFlowId(null);
     setPeek(null);
     setVisit(null);
+    setOpening(null);
     if (tour) {
       const place = openingPlace(homes, isSeen);
       setOverviewOpen(place.overview);
       setCurrentId(place.homeId);
+      setOpening({ homeId: place.homeId, overview: place.overview });
+    }
+  }
+  // The answer on what changed comes after the tour opened. With "Only changes" on, the tour
+  // moves to the first changed home: once per tour, and only if the reader has not moved yet.
+  const [sinceMovedKey, setSinceMovedKey] = useState<string | null>(null);
+  if (since.on && tourKey !== null && sinceMovedKey !== tourKey) {
+    setSinceMovedKey(tourKey);
+    const first = homes.find((h) => since.changed(h.id));
+    const unmoved =
+      opening !== null &&
+      currentId === opening.homeId &&
+      overviewOpen === opening.overview &&
+      visit === null &&
+      jump === null;
+    if (first && unmoved) {
+      setOverviewOpen(false);
+      setCurrentId(first.id);
     }
   }
   // Where the code view scrolls to after a jump from the review panel (null: its own start).
@@ -387,14 +412,17 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
   // Started: the reader has seen a home of this tour (the same rule as the opening place).
   const started = homes.some((h) => isSeen(h.id));
 
+  // j / k go to the next or previous changed home (every home with "Only changes" off).
   const index = current === null ? -1 : ids.indexOf(current);
-  const previousId = index > 0 ? ids[index - 1] : undefined;
-  const previousFlowId = current === null ? undefined : previousFlowStart(homes, current);
-  const nextFlowId = current === null ? undefined : nextFlowStart(homes, current);
+  const previousId = index > 0 ? ids.slice(0, index).findLast(since.changed) : undefined;
+  const nextId = index === -1 ? undefined : ids.slice(index + 1).find(since.changed);
+  // [ / ] go to the previous or next flow; with "Only changes" on, one with changes.
+  const previousFlowId =
+    current === null ? undefined : previousFlowStart(homes, current, since.changed);
+  const nextFlowId = current === null ? undefined : nextFlowStart(homes, current, since.changed);
 
   function nextStep() {
-    const next = ids[index + 1];
-    if (next !== undefined) goTo(next);
+    if (nextId !== undefined) goTo(nextId);
     // On the last home there is nowhere to go; j still says "done with this one".
     else if (current !== null) markLeft(current);
     about.setOpen(false);
@@ -455,8 +483,15 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
               : {}),
   });
 
+  /** What is new in a home since the last review: only with "Only changes" on, for a changed home. */
+  function sinceOf(homeId: string): HomeSince | undefined {
+    const answer = since.since;
+    if (!since.on || answer?.state !== 'ready' || !Object.hasOwn(answer.homes, homeId)) return;
+    return answer.homes[homeId];
+  }
+  const currentSince = current === null ? undefined : sinceOf(current);
   // What every peek needs that is not about the step. Marking a step seen moves nothing.
-  const peekProps = { repo, pr, review, isSeen, onMarkSeen: markLeft };
+  const peekProps = { repo, pr, review, isSeen, onMarkSeen: markLeft, sinceOf };
   // The map panel on screen, or the one a visit goes back to (hidden meanwhile).
   const panelFlow = mapShown
     ? mapFlow
@@ -498,6 +533,9 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
               pr={summary}
               tour={tour}
               isSeen={isSeen}
+              since={since.since}
+              onlyChanges={since.on}
+              onOnlyChanges={since.setOn}
               overviewOpen={tour !== null && overviewOpen}
               onOverview={toggleOverview}
               aboutOpen={about.open}
@@ -505,6 +543,8 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
               reviewOpen={reviewOpen}
               onReviewChange={setReviewChoice}
               review={review}
+              // A review sent or a review point saved moves the point: ask what changed again.
+              onReviewed={since.reload}
               onOpenHome={openHome}
               onJump={(file, line, at) => {
                 setJump({ file, line });
@@ -577,6 +617,7 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                   tour={tour}
                   currentId={current}
                   isSeen={isSeen}
+                  changed={since.changed}
                   onSelect={(homeId) => {
                     closeOverview();
                     goTo(homeId);
@@ -594,6 +635,10 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                     tour={tour}
                     title={summary.title}
                     started={started}
+                    {...(since.on && { changed: since.changed })}
+                    undoneElsewhere={
+                      since.on && since.since?.state === 'ready' ? since.since.undoneElsewhere : 0
+                    }
                     currentId={started ? current : null}
                     onStart={closeOverview}
                     peek={overviewOpen ? peek : (visit?.peek ?? null)}
@@ -625,6 +670,7 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                     review={review}
                     // The map covers the step: n / p / f are the peek's then.
                     codeKeys={!mapShown}
+                    {...(currentSince && { since: currentSince })}
                     {...(visit && {
                       back: {
                         label: visit.back === 'map' ? 'Back to the map' : 'Back to the overview',

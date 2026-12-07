@@ -1156,6 +1156,14 @@ p.why {
   font-size: var(--font-size-small);
 }
 
+/* Lines changed at the last review that this step no longer changes: just above its code. */
+.step-undone {
+  flex: none;
+  margin: var(--space-2) var(--space-6) 0;
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+}
+
 /* Where the next step is called from, when not from this one: just above the step buttons. */
 .next-from {
   flex: none;
@@ -1297,6 +1305,34 @@ p.why {
 
 .code-del .code-marker {
   color: var(--del);
+}
+
+/* With "Only changes" on: a line new since the last review gets a stronger tint and a bar
+   in the gutter; the step's other changed lines fade back. */
+.code-add.code-new-since {
+  background: color-mix(in srgb, var(--add) 28%, transparent);
+}
+
+.code-del.code-new-since {
+  background: color-mix(in srgb, var(--del) 28%, transparent);
+}
+
+.code-new-since .code-marker {
+  box-shadow: inset 3px 0 0 currentColor;
+  font-weight: 700;
+}
+
+.code-add.code-old-since {
+  background: color-mix(in srgb, var(--add) 6%, transparent);
+}
+
+.code-del.code-old-since {
+  background: color-mix(in srgb, var(--del) 6%, transparent);
+}
+
+.code-old-since .code-marker,
+.code-old-since .code-text {
+  opacity: 0.6;
 }
 
 /* The step's lines: a bar down the left, closed by a line above and below. Each step mounts
@@ -1864,6 +1900,10 @@ p.why {
   .topbar-meta {
     order: 3;
     flex-basis: 100%;
+  }
+
+  .topbar-since {
+    order: 3;
   }
 
   .key-hints {
@@ -3083,4 +3123,45 @@ span.problem-where {
     align-self: flex-start;
     margin: var(--space-2) var(--space-4) 0;
   }
+}
+
+/* The changes since the last review, in the top bar: a count and the "Only changes" switch. */
+.topbar-since {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.topbar-since > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.since-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.since-switch input {
+  margin: 0;
+}
+
+/* "3 unchanged steps" in a flow card: shows the steps that did not change since the review. */
+.outline-unchanged {
+  margin: var(--space-1) 0 0 26px;
+  font-size: var(--font-size-tiny);
+}
+
+.overview-undone {
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
 }

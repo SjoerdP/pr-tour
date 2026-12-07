@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
+import type { HomeSince } from '../shared/api.js';
 import type { PlacedProblem } from '../shared/problems.js';
 import type { Flow, Mark, Range, SideEffect, Step, Tour } from '../shared/tour.js';
 import type { Focus as CodeFocus, Reveal } from './code-lines.js';
@@ -225,6 +226,8 @@ type Props = {
   };
   /** Whether the code view answers n / p / f: not while the map covers the step. */
   codeKeys?: boolean;
+  /** What is new in this home since the last review: only when "Only changes" is on and it changed. */
+  since?: HomeSince;
 };
 
 /** The current home: its header and notes, then its code, then the step buttons. */
@@ -247,6 +250,7 @@ export function StepPane({
   review,
   back,
   codeKeys = true,
+  since,
 }: Props) {
   const why =
     home.kind === 'foundation'
@@ -379,6 +383,13 @@ export function StepPane({
           <span className="muted">(Esc)</span>
         </p>
       )}
+      {since && since.undone > 0 && (
+        <p className="step-undone">
+          {since.undone === 1
+            ? '1 line from your last review is no longer changed.'
+            : `${since.undone} lines from your last review are no longer changed.`}
+        </p>
+      )}
       <CodeView
         repo={repo}
         pr={pr}
@@ -394,6 +405,7 @@ export function StepPane({
         {...(!jump && { onNextStep: nav.nextStep })}
         review={review}
         keys={codeKeys}
+        {...(since && { since })}
       />
       {home.kind === 'step' && <NextFrom flow={home.flow} step={home.step} />}
       <div className="step-nav" {...keepsReviewOpen}>
