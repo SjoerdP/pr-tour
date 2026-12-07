@@ -89,6 +89,28 @@ export type ReviewPoint = {
   at: string;
 };
 
+/** The lines of one home that are new since the review point. */
+export type HomeSince = {
+  /** Head line numbers of added lines that are new. */
+  added: number[];
+  /** Base line numbers of deleted lines that are new. */
+  deleted: number[];
+  /** Lines changed at the review point that this PR no longer changes, placed on this home. */
+  undone: number;
+};
+
+export type SinceReview =
+  | { state: 'none' } // no point, point equals the tour head, or the tour is outdated
+  | {
+      state: 'ready';
+      from: ReviewPoint;
+      /** Only homes with at least one new line or undone line, by id. */
+      homes: Record<string, HomeSince>;
+      /** Undone lines that belong to no home. */
+      undoneElsewhere: number;
+    }
+  | { state: 'failed'; from: ReviewPoint; reason: string };
+
 /** What the user said about a possible problem: it is real, or it is not. */
 export type ProblemMark = 'real' | 'not';
 
