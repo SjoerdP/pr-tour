@@ -198,3 +198,32 @@ To do, in one PR:
    they disagree on. Merge only when noise drops and no real problem is lost.
 
 Results stay outside this repo, with the benchmark.
+
+## Since your last review: follow-ups
+
+These can wait. They came from the final review of the feature.
+
+- Store tests do not close their stores.
+- The doc in `api.ts` does not say how homes without hunks are handled.
+- A file that main renames while the PR deletes from it counts twice.
+- `between.find` by `oldPath` may pick an added file. This only affects the undone hint.
+- No tests yet for undone lines on a home with whole-file ranges, or for context-line mapping.
+- A store error after a review was sent gives a 500.
+- `/since` reads the PR head from GitHub each time, without a cache.
+- `ReviewedBodySchema` does not check that the shas are 40 hex characters.
+- The `/reviewed` 404 test should check the error text.
+- The outline and the overview differ for a flow with no changes.
+- The filtered branches in `homes.ts` are only tested through `TourView`.
+- Going back to the place the tour opened on counts as not moved.
+- An answer with no changed homes hides the `undoneElsewhere` note.
+- The undone text is written twice, in `StepPane` and in `Overview`.
+- `/since` while a Claude follow call runs is not tested.
+- An old `markReviewed` result can show "Saved" for a new tour.
+- The "Saved" and "Sent" notices can show at the same time.
+- Submit is not disabled during a save.
+- The README does not say that the mode needs the tour to be on the PR head.
+- The seen count in the top bar does not follow the mode.
+- The switch has no key.
+- Opening "N unchanged steps" does not show which steps changed.
+- With the mode on, Approve lists every unseen home.
+- No test runs `compareSince` on real git output.

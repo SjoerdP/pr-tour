@@ -62,14 +62,18 @@ All work happens on the server, after the tour is built or when the PR page load
 
 - The old PR diff: `diffText(oldBase, oldHead)`, with the base and head saved in the review
   point. The new PR diff: the tour's own diff.
-- An added line in the new PR diff (`+`) is **new** when it is not an unchanged part of the PR
-  between old head and new head. Concretely: run `git diff oldHead newHead -- <file>` and take
-  the head lines it adds or changes. A `+` line of the new PR diff that is also in that set is
-  new. A `+` line not in that set was already in the PR at the old head: old.
+- An added line in the new PR diff (`+`) is **new** when `git diff oldHead newHead -- <file>`
+  adds or changes it. A `+` line outside that set is **old** only when the old PR diff also
+  added it: same text, in the same head file (a file renamed between the two heads counts under
+  its new path). Being in both heads is not enough: after a base change or a rebase, a line can
+  sit in both heads while the old PR did not add it.
 - This handles rebases: lines that `main` brought in are not `+` lines of the PR diff, so they
   are never marked.
-- A deleted line in the new PR diff (`-`) is **new** when the old PR diff did not delete the same
-  text in the same file. Match by text, counting duplicates.
+- A deleted line in the new PR diff (`-`) is **new** when the old PR diff did not delete that
+  text in that file.
+- Matching by text counts copies per file. Which copy of a repeated text is new is unknown. So
+  when the new PR diff adds (or deletes) a text in a file more often than the old PR diff did,
+  every copy of that text in that file is new.
 - Lines the PR changed at the old head but no longer changes (the author undid something) are
   not in the tour. We map each such line's old-head position into the new head with
   `git diff oldHead newHead`, and pick the step whose `file` and `startLine..endLine` contain
@@ -136,7 +140,9 @@ own review points.
 
 ## My calls (open to change)
 
-- The mode is on by default when it is offered.
+- The mode is on by default when it is offered and the starting point is your last review.
+  When it is your previous tour, the switch is offered but starts off: you did not review that
+  tour, so the full tour is the safe start.
 - A "Done reviewing" button, next to the review submit, for reading without posting.
 - No mode when the tour is outdated.
 - Undone lines go to the step that now holds their position, else the overview.
