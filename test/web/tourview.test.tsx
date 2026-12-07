@@ -2100,6 +2100,28 @@ describe('TourView since your last review', () => {
     ).toBeTruthy();
   });
 
+  it('a review point from a tour starts with the switch off and the full tour', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({ ...READY, from: { ...READY.from, kind: 'tour' } });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    const toggle = await screen.findByRole('switch', { name: 'Only changes' });
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    await startTour();
+    for (const title of ['Create repayments table', 'Check the amount', 'Load the loan']) {
+      expect(currentTitle()).toContain(title);
+      fireEvent.keyDown(window, { key: 'j' });
+    }
+  });
+
+  it('a tour point with no changed steps says "since your last tour"', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({ ...READY, from: { ...READY.from, kind: 'tour' }, homes: {} });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    expect(await screen.findByText('No steps changed since your last tour.')).toBeTruthy();
+  });
+
   it('opens on the first changed step and j walks only the changed steps', async () => {
     getPr.mockResolvedValue(response({ tour: sinceTour() }));
     getSince.mockResolvedValue(READY);

@@ -363,12 +363,13 @@ function SinceLine({
       </p>
     );
   }
+  const last = since.from.kind === 'tour' ? 'your last tour' : 'your last review';
   if (Object.keys(since.homes).length === 0) {
-    return <p className="topbar-since">No steps changed since your last review.</p>;
+    return <p className="topbar-since">{`No steps changed since ${last}.`}</p>;
   }
   const ids = progressHomeIds(tour);
   const changed = ids.filter((id) => Object.hasOwn(since.homes, id)).length;
-  const what = since.from.kind === 'tour' ? 'Since your last tour' : 'Since your last review';
+  const what = `Since ${last}`;
   return (
     <p className="topbar-since">
       <span>

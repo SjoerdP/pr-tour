@@ -11,8 +11,8 @@ import { getSince } from './api.js';
  * no answer: the full tour, no switch. `since` is null until an answer for this tour arrives.
  *
  * `on` is true when the mode applies: a `ready` answer with at least one changed home, and the
- * switch on. The switch turns on again with each `ready` answer. `changed` is true for every
- * home unless the mode applies.
+ * switch on. Each `ready` answer sets the switch again: on for a review point, off for a point
+ * from an earlier tour. `changed` is true for every home unless the mode applies.
  */
 export function useSinceReview(
   repo: string,
@@ -38,7 +38,8 @@ export function useSinceReview(
       (since) => {
         if (!live) return;
         setAnswer({ key, since });
-        if (since.state === 'ready') setOn(true);
+        // Against an earlier tour, not a review, the user picks the mode: it starts off.
+        if (since.state === 'ready') setOn(since.from.kind === 'review');
       },
       () => {
         if (live) setAnswer({ key, since: null });
