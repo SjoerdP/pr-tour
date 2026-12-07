@@ -15,6 +15,8 @@ vi.mock('../../src/web/api.js', () => ({
   // The tour view loads the PR's review; these tests are not about it: it never arrives.
   getReview: () => new Promise(() => {}),
   getProblems: () => new Promise(() => {}),
+  // No review point answer arrives: the full tour.
+  getSince: () => new Promise(() => {}),
 }));
 
 // The real code view loads files from the server; these tests are about the tour around it.

@@ -1,0 +1,62 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { SinceReview } from '../shared/api.js';
+import type { Tour } from '../shared/tour.js';
+import { getSince } from './api.js';
+
+/**
+ * What changed in the tour since the user's last review, and the "Only changes" switch.
+ *
+ * The answer is asked for once per tour (a new head or a new build) and again on `reload`;
+ * never on a timer, as the server reads GitHub each time. A request that fails counts as
+ * no answer: the full tour, no switch. `since` is null until an answer for this tour arrives.
+ *
+ * `on` is true when the mode applies: a `ready` answer with the switch on. The switch turns on
+ * again with each `ready` answer. `changed` is true for every home unless the mode applies.
+ */
+export function useSinceReview(
+  repo: string,
+  pr: number,
+  tour: Tour | null,
+): {
+  since: SinceReview | null;
+  on: boolean;
+  setOn: (on: boolean) => void;
+  changed: (homeId: string) => boolean;
+  reload: () => void;
+} {
+  const key = tour ? `${repo}#${pr} ${tour.headSha} ${tour.createdAt}` : null;
+  const [answer, setAnswer] = useState<{ key: string; since: SinceReview | null } | null>(null);
+  const [choice, setOn] = useState(true);
+  // Bumped by `reload`: asks again for the same tour.
+  const [loads, setLoads] = useState(0);
+
+  useEffect(() => {
+    if (key === null) return;
+    let live = true;
+    getSince(repo, pr).then(
+      (since) => {
+        if (!live) return;
+        setAnswer({ key, since });
+        if (since.state === 'ready') setOn(true);
+      },
+      () => {
+        if (live) setAnswer({ key, since: null });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [repo, pr, key, loads]);
+
+  // An answer for another tour does not count.
+  const since = answer !== null && answer.key === key ? answer.since : null;
+  const homes = since?.state === 'ready' ? since.homes : null;
+  const on = homes !== null && choice;
+  const changed = useCallback(
+    (homeId: string) => !on || homes === null || Object.hasOwn(homes, homeId),
+    [on, homes],
+  );
+  const reload = useCallback(() => setLoads((n) => n + 1), []);
+
+  return { since, on, setOn, changed, reload };
+}

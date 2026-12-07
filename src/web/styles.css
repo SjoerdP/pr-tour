@@ -1866,6 +1866,10 @@ p.why {
     flex-basis: 100%;
   }
 
+  .topbar-since {
+    order: 3;
+  }
+
   .key-hints {
     display: none;
   }
@@ -3083,4 +3087,45 @@ span.problem-where {
     align-self: flex-start;
     margin: var(--space-2) var(--space-4) 0;
   }
+}
+
+/* The changes since the last review, in the top bar: a count and the "Only changes" switch. */
+.topbar-since {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.topbar-since > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.since-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.since-switch input {
+  margin: 0;
+}
+
+/* "3 unchanged steps" in a flow card: shows the steps that did not change since the review. */
+.outline-unchanged {
+  margin: var(--space-1) 0 0 26px;
+  font-size: var(--font-size-tiny);
+}
+
+.overview-undone {
+  color: var(--fg-muted);
+  font-size: var(--font-size-small);
 }

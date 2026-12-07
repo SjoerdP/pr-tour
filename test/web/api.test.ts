@@ -5,6 +5,8 @@ import {
   buildTour,
   deleteDraft,
   getReview,
+  getSince,
+  markReviewed,
   markSeen,
   setResolved,
   submitReview,
@@ -189,5 +191,27 @@ describe('api client review', () => {
     expect(init.method).toBe('POST');
     expect(headers.get('X-PR-Tour')).toBe('1');
     expect(JSON.parse(init.body as string)).toEqual({ resolved: true });
+  });
+
+  it('getSince gets the changes since the last review', async () => {
+    const fetchMock = serve(200, { state: 'none' });
+
+    expect(await getSince('acme/loans', 42)).toEqual({ state: 'none' });
+
+    const { url, init } = sent(fetchMock);
+    expect(url).toBe('/api/pr/acme/loans/42/since');
+    expect(init.method).toBe('GET');
+  });
+
+  it('markReviewed posts the head with the X-PR-Tour header', async () => {
+    const fetchMock = serve(204, null);
+
+    await markReviewed('acme/loans', 42, 'h1');
+
+    const { url, init, headers } = sent(fetchMock);
+    expect(url).toBe('/api/pr/acme/loans/42/reviewed');
+    expect(init.method).toBe('POST');
+    expect(headers.get('X-PR-Tour')).toBe('1');
+    expect(JSON.parse(init.body as string)).toEqual({ headSha: 'h1' });
   });
 });

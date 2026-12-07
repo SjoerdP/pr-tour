@@ -1,11 +1,17 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Job, PrResponse, PrSummary, ProblemsResponse } from '../../src/shared/api.js';
-import type { OtherGroup, Tour } from '../../src/shared/tour.js';
+import type {
+  Job,
+  PrResponse,
+  PrSummary,
+  ProblemsResponse,
+  SinceReview,
+} from '../../src/shared/api.js';
+import type { OtherGroup, Step, Tour } from '../../src/shared/tour.js';
 import * as api from '../../src/web/api.js';
 import { TourView } from '../../src/web/TourView.js';
 import { placeMapBoxes, scrolled } from './map-scroll.js';
-import { outline, outlineItem } from './outline-helpers.js';
+import { currentTitle, outline, outlineItem } from './outline-helpers.js';
 import { startTour } from './overview-helpers.js';
 
 vi.mock('../../src/web/api.js', async (importActual) => ({
@@ -19,6 +25,7 @@ vi.mock('../../src/web/api.js', async (importActual) => ({
   getRepoSettings: vi.fn(),
   setRepoSettings: vi.fn(),
   startClaudeCheck: vi.fn(),
+  getSince: vi.fn(),
 }));
 
 // The real code view loads files from the server; these tests are about the tour around it.
@@ -84,6 +91,7 @@ const markSeen = vi.mocked(api.markSeen);
 const getProblems = vi.mocked(api.getProblems);
 const getRepoSettings = vi.mocked(api.getRepoSettings);
 const setRepoSettings = vi.mocked(api.setRepoSettings);
+const getSince = vi.mocked(api.getSince);
 
 const summary: PrSummary = {
   repo: 'acme/loans',
@@ -197,6 +205,8 @@ beforeEach(() => {
   // Possible problems are read next to the tour; most tests are not about them.
   getProblems.mockReturnValue(new Promise(() => {}));
   getRepoSettings.mockResolvedValue({ claudeCheck: false });
+  // Most tests are not about the changes since the last review: there is no review point.
+  getSince.mockResolvedValue({ state: 'none' });
 });
 
 afterEach(() => {
@@ -2006,5 +2016,220 @@ describe("TourView: Claude's check", () => {
     // The answer has come in: the overview offers to run the check.
     await screen.findByRole('button', { name: 'Let Claude look for possible problems' });
     expect(within(about).queryByText(/Claude's check/)).toBeNull();
+  });
+});
+
+/** A step of the repay flow at lines `start`..`start + 9` of the repay file. */
+function repayStep(id: string, title: string, start: number): Step {
+  return {
+    id,
+    title,
+    file: 'src/loans/repay.ts',
+    startLine: start,
+    endLine: start + 9,
+    changed: true,
+    why: `Why ${title}.`,
+    risk: 'skim',
+    sideEffects: [],
+    tests: [],
+    calls: [],
+    homes: [{ file: 'src/loans/repay.ts', side: 'new', start, end: start + 9 }],
+  };
+}
+
+/**
+ * A tour with five homes that count: the repay flow's five steps. Its foundation has no
+ * changed lines, so it does not count, but j and k still go through it.
+ */
+function sinceTour(): Tour {
+  const tour = makeTour();
+  const steps = [
+    repayStep('F1.S1', 'Check the amount', 10),
+    repayStep('F1.S2', 'Load the loan', 30),
+    repayStep('F1.S3', 'Work out the fee', 50),
+    repayStep('F1.S4', 'Check the limits', 70),
+    repayStep('F1.S5', 'Write the repayment', 90),
+  ];
+  return {
+    ...tour,
+    foundations: tour.foundations.map((f) => ({ ...f, homes: [] })),
+    flows: [{ ...tour.flows[0]!, steps }],
+    other: [],
+    hashes: { f1: 'h-f1', ...Object.fromEntries(steps.map((st) => [st.id, `h-${st.id}`])) },
+  };
+}
+
+/** The last review was on Dec 3; since then steps 1 and 5 of the repay flow changed. */
+const READY: SinceReview = {
+  state: 'ready',
+  from: {
+    kind: 'review',
+    headSha: 'c'.repeat(40),
+    baseSha: 'a'.repeat(40),
+    at: '2026-12-03T12:00:00Z',
+  },
+  homes: {
+    'F1.S1': { files: { 'src/loans/repay.ts': { added: [12], deleted: [] } }, undone: 0 },
+    'F1.S5': { files: {}, undone: 0 },
+  },
+  undoneElsewhere: 0,
+};
+
+describe('TourView since your last review', () => {
+  it('the top bar says how many steps changed, with the switch on', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue(READY);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    expect(
+      await screen.findByText('Since your last review (Dec 3) · 2 of 5 steps changed'),
+    ).toBeTruthy();
+    const toggle = screen.getByRole('switch', { name: 'Only changes' });
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+    expect(getSince).toHaveBeenCalledWith('acme/loans', 42);
+    expect(getSince).toHaveBeenCalledTimes(1);
+  });
+
+  it('a review point from a tour says "Since your last tour"', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({ ...READY, from: { ...READY.from, kind: 'tour' } });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    expect(
+      await screen.findByText('Since your last tour (Dec 3) · 2 of 5 steps changed'),
+    ).toBeTruthy();
+  });
+
+  it('opens on the first changed step and j walks only the changed steps', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue(READY);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    // Nothing is seen, which would open the overview: the first changed step opens instead.
+    await screen.findByRole('switch', { name: 'Only changes' });
+    expect(screen.queryByRole('region', { name: 'Overview' })).toBeNull();
+    expect(screen.getByTestId('code-view').textContent).toBe('F1.S1 src/loans/repay.ts');
+
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(currentTitle()).toContain('Write the repayment');
+    fireEvent.keyDown(window, { key: 'k' });
+    expect(currentTitle()).toContain('Check the amount');
+  });
+
+  it('turning the switch off walks every step again', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue(READY);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Only changes' }));
+    expect(currentTitle()).toContain('Check the amount');
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(currentTitle()).toContain('Load the loan');
+    expect(screen.queryByRole('button', { name: '3 unchanged steps' })).toBeNull();
+    expect(outlineItem('Create repayments table')).toBeTruthy();
+  });
+
+  it('the outline folds the unchanged steps of a flow into one button', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue(READY);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    const more = await screen.findByRole('button', { name: '3 unchanged steps' });
+    const titles = () =>
+      within(outline())
+        .getAllByRole('button')
+        .filter((b) => b.classList.contains('outline-item'))
+        .map((b) => b.title);
+    expect(titles()).toEqual(['Check the amount', 'Write the repayment']);
+    // The unchanged foundation is not listed, and the flows count only the changed steps.
+    expect(within(outline()).queryByRole('heading', { name: 'Foundations' })).toBeNull();
+    expect(within(outline()).getByText('0 / 2 seen')).toBeTruthy();
+
+    fireEvent.click(more);
+    expect(titles()).toEqual([
+      'Check the amount',
+      'Load the loan',
+      'Work out the fee',
+      'Check the limits',
+      'Write the repayment',
+    ]);
+    expect(screen.queryByRole('button', { name: '3 unchanged steps' })).toBeNull();
+  });
+
+  it('an answer after the reader moved does not move them', async () => {
+    let answer: (since: SinceReview) => void = () => {};
+    getSince.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await startTour();
+    expect(currentTitle()).toContain('Create repayments table');
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(currentTitle()).toContain('Check the amount');
+
+    await act(() => Promise.resolve(answer(READY)));
+    await screen.findByRole('switch', { name: 'Only changes' });
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(currentTitle()).toContain('Write the repayment');
+  });
+
+  it('a failed comparison shows a note and the full tour', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({ state: 'failed', from: READY.from, reason: 'GitHub said no' });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    const note = await screen.findByText(
+      'Could not compare with your last review. Showing the full tour.',
+    );
+    expect(note.getAttribute('title')).toBe('GitHub said no');
+    expect(screen.queryByRole('switch', { name: 'Only changes' })).toBeNull();
+    await startTour();
+    for (const title of ['Create repayments table', 'Check the amount', 'Load the loan']) {
+      expect(currentTitle()).toContain(title);
+      fireEvent.keyDown(window, { key: 'j' });
+    }
+  });
+
+  it('a failed request shows the full tour without a switch', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockRejectedValue(new Error('offline'));
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await startTour();
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(currentTitle()).toContain('Check the amount');
+    fireEvent.keyDown(window, { key: 'j' });
+    expect(currentTitle()).toContain('Load the loan');
+    expect(screen.queryByRole('switch', { name: 'Only changes' })).toBeNull();
+  });
+
+  it('no review point shows no switch', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await startTour();
+    expect(getSince).toHaveBeenCalled();
+    expect(screen.queryByRole('switch', { name: 'Only changes' })).toBeNull();
+    expect(screen.queryByText(/Since your last/)).toBeNull();
+  });
+
+  it('the overview lists only changed steps and the lines no longer changed', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({ ...READY, undoneElsewhere: 3 });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await screen.findByRole('switch', { name: 'Only changes' });
+    fireEvent.keyDown(window, { key: 'o' });
+    const overview = screen.getByRole('region', { name: 'Overview' });
+    const strip = within(overview).getByRole('list', { name: 'Steps' });
+    expect(
+      within(strip)
+        .getAllByRole('button')
+        .map((b) => b.title),
+    ).toEqual(['Check the amount', 'Write the repayment']);
+    expect(
+      within(overview).getByText('3 lines from your last review are no longer changed.'),
+    ).toBeTruthy();
+    expect(within(overview).queryByRole('button', { name: /foundation/ })).toBeNull();
   });
 });

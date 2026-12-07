@@ -18,6 +18,8 @@ vi.mock('../../src/web/api.js', async (importOriginal) => ({
   markSeen: vi.fn(),
   getReview: vi.fn(),
   getProblems: () => new Promise(() => {}),
+  // No review point answer arrives: the full tour.
+  getSince: () => new Promise(() => {}),
   getFile: vi.fn(),
   getDiff: vi.fn(),
 }));

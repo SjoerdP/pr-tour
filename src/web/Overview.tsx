@@ -16,6 +16,13 @@ type Props = {
   title: string;
   /** True once the reader has seen any home: the start button says "Continue the tour". */
   started: boolean;
+  /**
+   * False for a home that has not changed since the last review, with "Only changes" on: the
+   * overview leaves it out. Every home by default.
+   */
+  changed?: (homeId: string) => boolean;
+  /** Lines changed at the last review that this PR no longer changes, on no home. */
+  undoneElsewhere?: number;
   /** The home the tour is on (marked in the maps); null before the reader started. */
   currentId: string | null;
   onStart: () => void;
@@ -40,11 +47,15 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
+const EVERY_HOME = () => true;
+
 /** What the PR does before the step-by-step tour: its flows with their maps, and the rest. */
 export function Overview({
   tour,
   title,
   started,
+  changed = EVERY_HOME,
+  undoneElsewhere = 0,
   currentId,
   onStart,
   peek,
@@ -56,6 +67,10 @@ export function Overview({
   hidden = false,
 }: Props): ReactNode {
   const flowsHead = useId();
+  // The flows with a changed step, by their number in the tour.
+  const flows = tour.flows
+    .map((flow, i) => ({ flow, no: i + 1 }))
+    .filter(({ flow }) => flow.steps.some((s) => changed(s.id)));
   const start = (
     <button type="button" className="primary overview-start" onClick={onStart}>
       {started ? 'Continue the tour' : 'Start the tour'}
@@ -75,16 +90,24 @@ export function Overview({
         {start}
       </div>
       <p className="overview-summary">{tour.summary}</p>
+      {undoneElsewhere > 0 && (
+        <p className="overview-undone">
+          {undoneElsewhere === 1
+            ? '1 line from your last review is no longer changed.'
+            : `${undoneElsewhere} lines from your last review are no longer changed.`}
+        </p>
+      )}
       <PossibleProblems tour={tour} onVisit={onVisit} onShowLine={onShowLine} />
-      {tour.flows.length > 0 && (
+      {flows.length > 0 && (
         <section className="overview-flows" aria-labelledby={flowsHead}>
-          <h3 id={flowsHead}>Flows in this PR ({tour.flows.length})</h3>
-          {tour.flows.map((flow, i) => (
+          <h3 id={flowsHead}>Flows in this PR ({flows.length})</h3>
+          {flows.map(({ flow, no }, i) => (
             <FlowCard
               key={flow.id}
               flow={flow}
-              no={i + 1}
+              no={no}
               startsOpen={i === 0}
+              changed={changed}
               currentId={currentId}
               peek={peek}
               onPeek={onPeek}
@@ -95,7 +118,7 @@ export function Overview({
           ))}
         </section>
       )}
-      <Rest tour={tour} onVisit={onVisit} />
+      <Rest tour={tour} changed={changed} onVisit={onVisit} />
       <div className="overview-foot">{start}</div>
     </section>
   );
@@ -105,6 +128,7 @@ function FlowCard({
   flow,
   no,
   startsOpen,
+  changed,
   currentId,
   peek,
   onPeek,
@@ -116,6 +140,8 @@ function FlowCard({
   /** The flow's 1-based number in the tour. */
   no: number;
   startsOpen: boolean;
+  /** The strip lists only the steps this is true for. */
+  changed: (homeId: string) => boolean;
   currentId: string | null;
   peek: PeekState | null;
   onPeek: (peek: PeekState | null) => void;
@@ -133,11 +159,11 @@ function FlowCard({
     if (strayPeek) onPeek(null);
   }, [strayPeek, onPeek]);
   const head = useId();
-  const changed = flow.steps.filter((s) => s.homes.length > 0).length;
+  const withChanges = flow.steps.filter((s) => s.homes.length > 0).length;
   const closely = flow.steps.filter((s) => s.risk === 'read-closely').length;
   const counts = [
     plural(flow.steps.length, 'step'),
-    `${changed} changed`,
+    `${withChanges} changed`,
     closely > 0 && `${closely} read closely`,
   ]
     .filter(Boolean)
@@ -155,6 +181,7 @@ function FlowCard({
       <p className="overview-flow-counts">{counts}</p>
       <ol className="overview-strip" aria-label="Steps">
         {flow.steps.map((step, i) => {
+          if (!changed(step.id)) return null;
           const looks = [
             step.homes.length > 0 ? 'changed' : 'unchanged',
             step.risk === 'read-closely' && 'read-closely',
@@ -204,18 +231,29 @@ function FlowCard({
 }
 
 /** "Also in this PR": foundations and each other-changes group, each linking to its first home. */
-function Rest({ tour, onVisit }: { tour: Tour; onVisit: (homeId: string) => void }) {
+function Rest({
+  tour,
+  changed,
+  onVisit,
+}: {
+  tour: Tour;
+  /** Only these homes count and are linked to. */
+  changed: (homeId: string) => boolean;
+  onVisit: (homeId: string) => void;
+}) {
   const parts: { label: string; homeId: string }[] = [];
-  const firstFoundation = tour.foundations[0];
+  const foundations = tour.foundations.filter((f) => changed(f.id));
+  const firstFoundation = foundations[0];
   if (firstFoundation) {
     parts.push({
-      label: plural(tour.foundations.length, 'foundation'),
+      label: plural(foundations.length, 'foundation'),
       homeId: firstFoundation.id,
     });
   }
   for (const group of otherGroupsInOrder(tour)) {
-    const first = group.items[0];
-    if (first) parts.push({ label: `${group.title} (${group.items.length})`, homeId: first.id });
+    const items = group.items.filter((item) => changed(item.id));
+    const first = items[0];
+    if (first) parts.push({ label: `${group.title} (${items.length})`, homeId: first.id });
   }
   if (parts.length === 0) return null;
   return (

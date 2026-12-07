@@ -7,6 +7,7 @@ import type {
   ProblemMark,
   ProblemsResponse,
   RepoSettings,
+  SinceReview,
 } from '../shared/api.js';
 import type { FileDiff } from '../shared/diff.js';
 import type {
@@ -135,6 +136,16 @@ export function markSeen(
   contentHash: string,
 ): Promise<void> {
   return request(`${prPath(repo, pr)}/seen`, withJson('POST', { homeId, contentHash }));
+}
+
+/** What changed in the tour since the user's last review point. The server reads GitHub each time. */
+export function getSince(repo: string, pr: number): Promise<SinceReview> {
+  return request(`${prPath(repo, pr)}/since`);
+}
+
+/** Saves a review point at `headSha`, the head of the tour the page shows. */
+export function markReviewed(repo: string, pr: number, headSha: string): Promise<void> {
+  return request(`${prPath(repo, pr)}/reviewed`, withJson('POST', { headSha }));
 }
 
 /** Threads, drafts, CI and authorship for the PR's review. */
