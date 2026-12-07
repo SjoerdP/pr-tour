@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Draft, DraftComment, ReviewThread } from '../../src/shared/review.js';
 import type { Tour } from '../../src/shared/tour.js';
+import * as api from '../../src/web/api.js';
 import { ReviewPanel, type ReviewDraftText } from '../../src/web/ReviewPanel.js';
 import type { ProblemsValue } from '../../src/web/ProblemsContext.js';
 import type { ReviewState } from '../../src/web/useReview.js';
@@ -11,6 +12,12 @@ import { fakeReview } from './review-fake.js';
 import { tour as baseTour } from './tour-fixture.js';
 
 // The review panel: pending drafts, unresolved threads, the summary, the event and Submit.
+
+vi.mock('../../src/web/api.js', async (importActual) => ({
+  ...(await importActual<typeof import('../../src/web/api.js')>()),
+  markReviewed: vi.fn(),
+}));
+const markReviewed = vi.mocked(api.markReviewed);
 
 const HEAD = 'b'.repeat(40);
 
@@ -74,6 +81,7 @@ function renderPanel(
     onOpenHome: vi.fn(),
     onJump: vi.fn(),
     onClose: vi.fn(),
+    onReviewed: vi.fn(),
   };
   render(
     <WithProblems value={options.problems ?? {}}>
@@ -518,6 +526,7 @@ describe('ReviewPanel: submit', () => {
     expect(props.onClose).not.toHaveBeenCalled();
     fireEvent.click(link);
     expect(props.onClose).toHaveBeenCalled();
+    expect(props.onReviewed).toHaveBeenCalledTimes(1);
   });
 
   it('Close closes the panel', () => {
@@ -652,5 +661,62 @@ describe('ReviewPanel: submit', () => {
       target: { value: 'Looks fine.' },
     });
     expect((submitButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe('ReviewPanel: Done reviewing', () => {
+  const doneButton = () => within(panel()).getByRole('button', { name: 'Done reviewing' });
+  const SAVED = 'Saved. Next time, pr-tour shows what changed after this point.';
+
+  it('saves a review point at the tour head and says so, without sending a review', async () => {
+    markReviewed.mockReset().mockResolvedValue(undefined);
+    const review = fakeReview();
+    const props = renderPanel(review);
+    fireEvent.click(doneButton());
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(markReviewed).toHaveBeenCalledWith('acme/loans', 42, tour.headSha);
+    expect(review.submit).not.toHaveBeenCalled();
+    expect(props.onReviewed).toHaveBeenCalledTimes(1);
+  });
+
+  it('works the same on your own PR', async () => {
+    markReviewed.mockReset().mockResolvedValue(undefined);
+    renderPanel({ ...fakeReview(), viewerIsAuthor: true });
+    fireEvent.click(doneButton());
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+  });
+
+  it('a failed save shows the error like other review errors', async () => {
+    markReviewed.mockReset().mockRejectedValue(new Error('The tour changed. Reload the page.'));
+    const props = renderPanel();
+    fireEvent.click(doneButton());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The tour changed. Reload the page.');
+    expect(screen.queryByText(SAVED)).toBeNull();
+    expect(props.onReviewed).not.toHaveBeenCalled();
+  });
+
+  it('is disabled while a review is sending', () => {
+    renderPanel({ ...fakeReview({ drafts: [comment()] }), submitting: true });
+    expect((doneButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the saved text goes when the tour changes', async () => {
+    markReviewed.mockReset().mockResolvedValue(undefined);
+    const props = {
+      review: fakeReview(),
+      isSeen: () => true,
+      onOpenHome: vi.fn(),
+      onJump: vi.fn(),
+      onClose: vi.fn(),
+    };
+    const { rerender } = render(<Harness {...props} tour={tour} />);
+    fireEvent.click(doneButton());
+    await screen.findByText(SAVED);
+
+    rerender(<Harness {...props} tour={{ ...tour, headSha: 'c'.repeat(40) }} />);
+    expect(screen.queryByText(SAVED)).toBeNull();
   });
 });

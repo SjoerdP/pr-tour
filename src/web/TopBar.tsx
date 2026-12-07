@@ -40,6 +40,8 @@ type Props = {
   /** Opens a home, or a file at a line: where the Review panel's items jump to. */
   onOpenHome: (homeId: string, at?: RevealPlace) => void;
   onJump: (file: string, line: number, at?: RevealPlace) => void;
+  /** After a review is sent or a review point is saved in the Review panel. */
+  onReviewed?: () => void;
 };
 
 /**
@@ -64,6 +66,7 @@ export function TopBar({
   review,
   onOpenHome,
   onJump,
+  onReviewed,
 }: Props) {
   const panelId = useId();
   const reviewPanelId = useId();
@@ -216,6 +219,7 @@ export function TopBar({
             onOpenHome={onOpenHome}
             onJump={onJump}
             onClose={closeReview}
+            {...(onReviewed && { onReviewed })}
           />
         </div>
       )}

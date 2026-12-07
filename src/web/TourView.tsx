@@ -543,6 +543,8 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
               reviewOpen={reviewOpen}
               onReviewChange={setReviewChoice}
               review={review}
+              // A review sent or a review point saved moves the point: ask what changed again.
+              onReviewed={since.reload}
               onOpenHome={openHome}
               onJump={(file, line, at) => {
                 setJump({ file, line });
