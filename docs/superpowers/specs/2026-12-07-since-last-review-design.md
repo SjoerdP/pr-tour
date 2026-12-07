@@ -22,7 +22,7 @@ same.
 ## Non-goals
 
 - No change to how tours are built. Claude does not see the old tour.
-- No new GitHub writes. We only read your reviews.
+- No new GitHub writes, and no new GitHub reads.
 - Not a commit-by-commit view.
 - Not the seen-marks fix from the backlog (match marks on code hash alone). That is a separate
   small PR.
@@ -34,30 +34,34 @@ same.
 
 ## The starting point ("since when")
 
-1. **Your last submitted review on GitHub.** The latest review by you on this PR that is a
-   real review: approved, changes requested, or commented with a body or at least one new
-   thread. A review that only holds replies to existing threads does not count. On GitHub a
-   reply is also a review on the newest commit, so counting it would move the starting point
-   past code you did not read. Its commit is the starting point.
-2. **Fallback: the commit of your previous tour.** If you never submitted a review, the head
-   commit of the tour that the rebuild replaced.
-3. **On your own PR**, your reviews do not count (they are mostly replies). Only the fallback
-   applies.
-4. **The mode is not offered** when there is no starting point, when it equals the tour's head,
-   or when the tour is outdated (the PR has newer commits than the tour; the page already says
-   to rebuild). It is also not offered when the starting commit comes after the tour's head
-   (`git merge-base --is-ancestor <tour head> <start>`): you reviewed newer code than this tour.
-   A starting commit on lost history (after a force-push) is fine: the method below compares
-   the PR's changes, not commit order.
+pr-tour remembers your reviews itself. It does not read GitHub's review list: GitHub cannot
+tell a review that a bot posted in your name from one you wrote, and a reply to a thread is
+also a review there.
 
-Pending (not submitted) reviews do not count.
+1. **Your last review in pr-tour.** pr-tour saves a review point (the PR's head and base
+   commit) when you:
+   - submit a review from pr-tour, of any kind. This includes your own PRs, where pr-tour
+     already lets you submit a comment review;
+   - press **Done reviewing**. This saves the point without posting anything to GitHub. It is
+     for when you read a PR (often your own) and have nothing to say.
+
+   Replies sent from a thread are not reviews and save nothing.
+2. **Fallback: your previous tour.** If there is no review point, the head and base of the tour
+   that the last rebuild replaced.
+3. **The mode is not offered** when there is no starting point, when it equals the tour's head,
+   or when the tour is outdated (the PR has newer commits than the tour; the page already says
+   to rebuild). A starting commit on lost history (after a force-push) is fine: the method below
+   compares the PR's changes, not commit order.
+
+The trade-off: only reviews done in pr-tour on this machine count. A review on github.com does
+not move the starting point. The user reviews in pr-tour, so this is fine.
 
 ## How "new" is decided
 
 All work happens on the server, after the tour is built or when the PR page loads.
 
-- The old PR diff: from `merge-base(current base, oldHead)` to the old head. GitHub does not
-  give the base at review time, so this is only wrong if the PR's base branch was changed. The new PR diff: the tour's own diff.
+- The old PR diff: `diffText(oldBase, oldHead)`, with the base and head saved in the review
+  point. The new PR diff: the tour's own diff.
 - An added line in the new PR diff (`+`) is **new** when it is not an unchanged part of the PR
   between old head and new head. Concretely: run `git diff oldHead newHead -- <file>` and take
   the head lines it adds or changes. A `+` line of the new PR diff that is also in that set is
@@ -103,16 +107,15 @@ groups and foundations count the same way as flow steps.
 
 ## Data
 
-- **Reviewed commit:** read from GitHub with the PR's reviews by the viewer (GraphQL
-  `reviews(author: <viewer>)`, last one, `commit { oid }` and `submittedAt`). Fetched with the
-  review state that the PR page already loads.
-- **Previous tour head:** saved in the tour JSON as an optional `previousHeadSha` when a tour
-  replaces one on another head. A rebuild on the same head copies the old value forward, so a
-  retry does not lose it. No database migration. (`feat/claude-check` adds schema 4, so a
-  migration here would clash with it.)
-- **Old commits:** the bare repo keeps every commit a tour was built on (`KEEP_REFS` in `src/server/repo.ts`). A
-  reviewed commit without a tour is fetched by SHA. If GitHub no longer has it (force-push and
-  gc), we fall back as described in "How new is decided".
+- **Review points:** a new table (schema 5), one row per `(repo, pr, kind)`, where `kind` is
+  `review` (submitted or Done reviewing) or `tour` (the head of a replaced tour). Each row holds
+  the head and base commit and the time. A new point of the same kind replaces the old one.
+  `review` wins over `tour`.
+- A `tour` point is saved when a new tour replaces one on another head. A rebuild on the same
+  head leaves it alone, so a retry does not lose it.
+- **Old commits:** the bare repo keeps every commit a tour was built on (`KEEP_REFS` in
+  `src/server/repo.ts`). Saving a review point also adds keep refs for its head and base, so
+  they survive a force-push. If a commit is still missing, every line counts as new (see above).
 - The result is a per-home list of new head lines and new deleted lines, sent with the tour.
   It is computed again when the starting point changes (you submit a new review).
 
@@ -127,14 +130,15 @@ groups and foundations count the same way as flow steps.
 
 The user asked for my pick. B fits "easy to review specific changes" best and reuses the tour.
 The user said they usually submit a review after a tour, so the last review is the main
-starting point.
+starting point. A first version read reviews from GitHub. The user pointed out that bots
+sometimes review in their name, and that they review their own PRs. So pr-tour now keeps its
+own review points.
 
 ## My calls (open to change)
 
 - The mode is on by default when it is offered.
-- Reviews that only hold thread replies do not count.
-- On your own PR, only the previous tour counts as a starting point.
-- No mode when the tour is outdated or your review is newer than the tour.
+- A "Done reviewing" button, next to the review submit, for reading without posting.
+- No mode when the tour is outdated.
 - Undone lines go to the step that now holds their position, else the overview.
 - Undone changes are a note, not shown lines.
 - When unsure, a line counts as new.
@@ -145,10 +149,12 @@ starting point.
 - Whether the line sets are computed at build time and stored in the tour, or on page load and
   cached.
 - Keys for the switch, following `shortcuts.ts`.
+- Where the review panel shows that Done reviewing was saved.
 
 ## Testing
 
 - Unit tests for the line matching: plain new commits, a rebase onto newer `main`, a
   force-push, undone changes, duplicate deleted lines, a missing commit.
+- Store tests for review points: saving, replacing, `review` over `tour`, the schema 5 migration.
 - Use the made-up `acme/loans` repay flow for fixtures. No data from real PRs.
 - Check on screen with a scratch `PR_TOUR_HOME` and port 4398.
