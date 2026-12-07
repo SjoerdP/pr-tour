@@ -188,6 +188,14 @@ not seen yet, pr-tour lists them first. You can still approve.
 On your own PR you can only **Comment**. GitHub does not let you approve or
 request changes on your own PR.
 
+**Since your last review.** When you submit a review, pr-tour remembers that point.
+To save a point without posting anything, click **Done reviewing** in the Review
+panel. After new commits, rebuild the tour. The top bar then says how many steps
+changed since that point. Turn on **Only changes** to see only those steps. `j` / `k`
+skip the rest. New lines get a marker. Changed lines that were already there at your
+last review are dimmed. Without a review point, pr-tour compares with the tour the
+rebuild replaced. Changes that came from `main` in a rebase are not shown as new.
+
 **Drafts on an older version.** When the PR gets new commits and you rebuild the
 tour, your drafts stay. Drafts made on the older version may not match the new
 lines. So they are sent as file-level comments that quote the lines you picked.
