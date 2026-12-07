@@ -76,8 +76,8 @@ All work happens on the server, after the tour is built or when the PR page load
   it. That step shows a short note: "3 lines from your last review are no longer changed."
   Lines that map to no step (or have no head position, like a deleted line that came back) go
   in one note on the overview.
-- If anything fails (a commit is missing, git errors), every changed line counts as new and a
-  short note says why. We never hide lines on a guess.
+- If anything fails (a commit is missing, git errors), the mode is not applied: you see the
+  full tour, and a short note says why. We never hide lines on a guess.
 
 A step is **changed since your review** when at least one of its lines is new. The "other"
 groups and foundations count the same way as flow steps.
@@ -114,8 +114,8 @@ groups and foundations count the same way as flow steps.
 - A `tour` point is saved when a new tour replaces one on another head. A rebuild on the same
   head leaves it alone, so a retry does not lose it.
 - **Old commits:** the bare repo keeps every commit a tour was built on (`KEEP_REFS` in
-  `src/server/repo.ts`). Saving a review point also adds keep refs for its head and base, so
-  they survive a force-push. If a commit is still missing, every line counts as new (see above).
+  `src/server/repo.ts`). A review point is always a tour's head and base, so its commits are
+  kept too and survive a force-push. If a commit is still missing, every line counts as new (see above).
 - The result is a per-home list of new head lines and new deleted lines, sent with the tour.
   It is computed again when the starting point changes (you submit a new review).
 
