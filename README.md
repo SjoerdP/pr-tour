@@ -195,8 +195,9 @@ changed since that point. pr-tour shows only those steps: **Only changes** is on
 `j` / `k` skip the rest. New lines get a marker. Changed lines that were already there
 at your last review are dimmed. Turn **Only changes** off to see the whole tour.
 Without a review point, pr-tour compares with the tour the rebuild replaced. The top
-bar then says "Since your last tour". Changes that came from `main` in a rebase are
-not shown as new.
+bar then says "Since your last tour", and **Only changes** starts off. You did not
+review that tour, so you see the whole tour until you turn it on. Changes that came
+from `main` in a rebase are not shown as new.
 
 **Drafts on an older version.** When the PR gets new commits and you rebuild the
 tour, your drafts stay. Drafts made on the older version may not match the new
