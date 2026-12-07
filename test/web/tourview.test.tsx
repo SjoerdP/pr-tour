@@ -2232,4 +2232,60 @@ describe('TourView since your last review', () => {
     ).toBeTruthy();
     expect(within(overview).queryByRole('button', { name: /foundation/ })).toBeNull();
   });
+
+  /**
+   * The since tour with two more flows: the fee flow did not change since the review, and the
+   * second step of the notice flow did.
+   */
+  function threeFlowTour(): Tour {
+    const tour = sinceTour();
+    const flow = (id: string, title: string, steps: Step[]) => ({
+      ...tour.flows[0]!,
+      id,
+      title,
+      steps,
+    });
+    const fee = [repayStep('F2.S1', 'Read the fee table', 110)];
+    const notice = [
+      repayStep('F3.S1', 'Find the borrower', 130),
+      repayStep('F3.S2', 'Send the notice', 150),
+    ];
+    const hashes = { ...tour.hashes };
+    for (const st of [...fee, ...notice]) hashes[st.id] = `h-${st.id}`;
+    return {
+      ...tour,
+      flows: [...tour.flows, flow('F2', 'Charge a fee', fee), flow('F3', 'Send a notice', notice)],
+      hashes,
+    };
+  }
+
+  const THREE_FLOWS: SinceReview = {
+    ...READY,
+    homes: { ...READY.homes, 'F3.S2': { files: {}, undone: 0 } },
+  };
+
+  it('with only changes, ] and [ skip flows without changes', async () => {
+    getPr.mockResolvedValue(response({ tour: threeFlowTour() }));
+    getSince.mockResolvedValue(THREE_FLOWS);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    await screen.findByRole('switch', { name: 'Only changes' });
+    expect(currentTitle()).toContain('Check the amount');
+    fireEvent.keyDown(window, { key: ']' });
+    expect(currentTitle()).toContain('Send the notice');
+    fireEvent.keyDown(window, { key: '[' });
+    expect(currentTitle()).toContain('Check the amount');
+  });
+
+  it('with the switch off, ] goes to the first step of the next flow', async () => {
+    getPr.mockResolvedValue(response({ tour: threeFlowTour() }));
+    getSince.mockResolvedValue(THREE_FLOWS);
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Only changes' }));
+    fireEvent.keyDown(window, { key: ']' });
+    expect(currentTitle()).toContain('Read the fee table');
+    fireEvent.keyDown(window, { key: ']' });
+    expect(currentTitle()).toContain('Find the borrower');
+  });
 });

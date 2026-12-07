@@ -415,8 +415,10 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
   const index = current === null ? -1 : ids.indexOf(current);
   const previousId = index > 0 ? ids.slice(0, index).findLast(since.changed) : undefined;
   const nextId = index === -1 ? undefined : ids.slice(index + 1).find(since.changed);
-  const previousFlowId = current === null ? undefined : previousFlowStart(homes, current);
-  const nextFlowId = current === null ? undefined : nextFlowStart(homes, current);
+  // [ / ] go to the previous or next flow; with "Only changes" on, one with changes.
+  const previousFlowId =
+    current === null ? undefined : previousFlowStart(homes, current, since.changed);
+  const nextFlowId = current === null ? undefined : nextFlowStart(homes, current, since.changed);
 
   function nextStep() {
     if (nextId !== undefined) goTo(nextId);
