@@ -169,3 +169,27 @@ are lost.
   with and without the hint on the same commit; the hint can also lock in a wrong order.
 - Not planned: patching only the changed parts of the old tour. It keeps the old tour's
   mistakes and makes quality harder to hold.
+
+## Claude's check: prompt follow-ups (next, 2026-12-07)
+
+Claude's check merged in #23. Its quality check (3 runs on the benchmark PR, each problem
+judged against the code by two separate reviewers) found:
+
+- No problem was wrong about the code.
+- About half the problems repeat trade-offs that the PR's own docs and decision records
+  already explain. The check does not read the docs the PR changes.
+- The levels run one step too high: most "risk" problems should be "look".
+- Coming back in several runs did not predict value. The most important problem came up in
+  only one of three runs, so "keep only what repeats" would drop it.
+
+To do, in one PR:
+
+1. Tell the prompt to read the docs and decision records in the PR, and to leave out
+   trade-offs the author already wrote down.
+2. Sharpen the levels: "risk" only when realistic conditions make it go wrong; otherwise
+   "look".
+3. Measure before merging: 3 runs before and 3 after on the same benchmark tour. Two separate
+   reviewers judge each problem as real, noise or wrong, and the user decides on the ones
+   they disagree on. Merge only when noise drops and no real problem is lost.
+
+Results stay outside this repo, with the benchmark.
