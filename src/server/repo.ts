@@ -128,6 +128,14 @@ export class RepoManager {
     return result.stdout;
   }
 
+  /** Plain `git diff` from one PR head to another: what changed between two pushes. */
+  async diffHeads(repo: string, fromSha: string, toSha: string): Promise<string> {
+    checkSha(fromSha);
+    checkSha(toSha);
+    const result = await this.git(this.barePath(repo), 'diff', ...PLAIN_DIFF, '-M', fromSha, toSha);
+    return result.stdout;
+  }
+
   /** The commit where `headSha` branched from `baseSha`: the old side of `diffText`. */
   async mergeBase(repo: string, baseSha: string, headSha: string): Promise<string> {
     checkSha(baseSha);
