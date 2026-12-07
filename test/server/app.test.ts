@@ -933,6 +933,25 @@ describe('GET /api/pr/:owner/:name/:pr/since', () => {
     expect(fakes.repos.diffHeads).toHaveBeenCalledTimes(1);
   });
 
+  it('answers anew for a rebuilt tour on the same head', async () => {
+    reviewedBefore();
+    const first = await since();
+    // A rebuild on the same head: a new tour whose home holds only the deleted lines.
+    const rebuilt = greetTour();
+    rebuilt.createdAt = '2026-10-29T12:00:00.000Z';
+    rebuilt.other[0]!.items[0]!.homes = [{ file: 'greet.js', side: 'old', start: 2, end: 3 }];
+    fakes.store.saveTour(rebuilt);
+    const want = compareSince(rebuilt, [], parseDiff(DIFF), parseDiff(DIFF));
+    expect(want.homes).not.toEqual(first.state === 'ready' && first.homes);
+
+    expect(await since()).toEqual({
+      state: 'ready',
+      from: fakes.store.reviewPoint('acme/greet', 7),
+      homes: want.homes,
+      undoneElsewhere: want.undoneElsewhere,
+    });
+  });
+
   it('is failed with a short reason when git cannot find the review commit', async () => {
     const log = captureErrorLog();
     reviewedBefore();

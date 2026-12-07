@@ -319,7 +319,8 @@ export function createApp(deps: AppDeps): Hono {
     const { headSha } = await github.pr(repo, pr);
     if (headSha !== tour.headSha) return c.json(none);
 
-    const cacheKey = `${key}@${tour.headSha}@${point.headSha}@${point.at}`;
+    // A rebuild on the same head is a new tour with other homes, so the key holds its build.
+    const cacheKey = `${key}@${tour.headSha}@${tour.createdAt}@${point.headSha}@${point.at}`;
     let answer = sinceCache.get(cacheKey);
     if (!answer) {
       try {
