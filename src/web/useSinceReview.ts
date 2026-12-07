@@ -10,8 +10,9 @@ import { getSince } from './api.js';
  * never on a timer, as the server reads GitHub each time. A request that fails counts as
  * no answer: the full tour, no switch. `since` is null until an answer for this tour arrives.
  *
- * `on` is true when the mode applies: a `ready` answer with the switch on. The switch turns on
- * again with each `ready` answer. `changed` is true for every home unless the mode applies.
+ * `on` is true when the mode applies: a `ready` answer with at least one changed home, and the
+ * switch on. The switch turns on again with each `ready` answer. `changed` is true for every
+ * home unless the mode applies.
  */
 export function useSinceReview(
   repo: string,
@@ -50,7 +51,9 @@ export function useSinceReview(
 
   // An answer for another tour does not count.
   const since = answer !== null && answer.key === key ? answer.since : null;
-  const homes = since?.state === 'ready' ? since.homes : null;
+  // A `ready` answer with no changed home (a rebase only, say) offers no mode.
+  const homes =
+    since?.state === 'ready' && Object.keys(since.homes).length > 0 ? since.homes : null;
   const on = homes !== null && choice;
   const changed = useCallback(
     (homeId: string) => !on || homes === null || Object.hasOwn(homes, homeId),

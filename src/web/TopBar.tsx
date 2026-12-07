@@ -337,7 +337,8 @@ function status(tour: Tour, isSeen: (homeId: string) => boolean): string {
 
 /**
  * The changes since the last review: how many steps changed, with the "Only changes" switch;
- * or a note that the comparison failed, with the reason on hover. Nothing without a review point.
+ * a note that nothing changed; or a note that the comparison failed, with the reason on hover.
+ * Nothing without a review point.
  */
 function SinceLine({
   tour,
@@ -357,6 +358,9 @@ function SinceLine({
         Could not compare with your last review. Showing the full tour.
       </p>
     );
+  }
+  if (Object.keys(since.homes).length === 0) {
+    return <p className="topbar-since">No steps changed since your last review.</p>;
   }
   const ids = progressHomeIds(tour);
   const changed = ids.filter((id) => Object.hasOwn(since.homes, id)).length;

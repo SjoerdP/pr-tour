@@ -2288,4 +2288,30 @@ describe('TourView since your last review', () => {
     fireEvent.keyDown(window, { key: ']' });
     expect(currentTitle()).toContain('Find the borrower');
   });
+
+  it('without the mode the overview lists a flow without steps, as today', async () => {
+    const tour = makeTour();
+    const empty = { ...tour.flows[0]!, id: 'F2', title: 'Close a loan', steps: [] };
+    getPr.mockResolvedValue(response({ tour: { ...tour, flows: [...tour.flows, empty] } }));
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    const overview = await screen.findByRole('region', { name: 'Overview' });
+    await act(() => Promise.resolve());
+    expect(within(overview).getByText('Flows in this PR (2)')).toBeTruthy();
+    expect(within(overview).getByText('Flow 2 · Close a loan')).toBeTruthy();
+  });
+
+  it('a review point with no changed steps says so and shows the full tour', async () => {
+    getPr.mockResolvedValue(response({ tour: sinceTour() }));
+    getSince.mockResolvedValue({ ...READY, homes: {} });
+    render(<TourView repo="acme/loans" pr={42} />);
+
+    expect(await screen.findByText('No steps changed since your last review.')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Only changes' })).toBeNull();
+    await startTour();
+    for (const title of ['Create repayments table', 'Check the amount', 'Load the loan']) {
+      expect(currentTitle()).toContain(title);
+      fireEvent.keyDown(window, { key: 'j' });
+    }
+  });
 });

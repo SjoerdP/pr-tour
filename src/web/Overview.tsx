@@ -17,8 +17,9 @@ type Props = {
   /** True once the reader has seen any home: the start button says "Continue the tour". */
   started: boolean;
   /**
-   * False for a home that has not changed since the last review, with "Only changes" on: the
-   * overview leaves it out. Every home by default.
+   * Given only with "Only changes" on: false for a home that has not changed since the last
+   * review, which the overview leaves out, with flows that have no changed step. Without it
+   * the overview lists everything.
    */
   changed?: (homeId: string) => boolean;
   /** Lines changed at the last review that this PR no longer changes, on no home. */
@@ -54,7 +55,7 @@ export function Overview({
   tour,
   title,
   started,
-  changed = EVERY_HOME,
+  changed: onlyChanged,
   undoneElsewhere = 0,
   currentId,
   onStart,
@@ -67,10 +68,11 @@ export function Overview({
   hidden = false,
 }: Props): ReactNode {
   const flowsHead = useId();
-  // The flows with a changed step, by their number in the tour.
+  const changed = onlyChanged ?? EVERY_HOME;
+  // The flows by their number in the tour; with "Only changes" on, those with a changed step.
   const flows = tour.flows
     .map((flow, i) => ({ flow, no: i + 1 }))
-    .filter(({ flow }) => flow.steps.some((s) => changed(s.id)));
+    .filter(({ flow }) => onlyChanged === undefined || flow.steps.some((s) => changed(s.id)));
   const start = (
     <button type="button" className="primary overview-start" onClick={onStart}>
       {started ? 'Continue the tour' : 'Start the tour'}

@@ -625,7 +625,7 @@ export function TourView({ repo, pr }: { repo: string; pr: number }) {
                     tour={tour}
                     title={summary.title}
                     started={started}
-                    changed={since.changed}
+                    {...(since.on && { changed: since.changed })}
                     undoneElsewhere={
                       since.on && since.since?.state === 'ready' ? since.since.undoneElsewhere : 0
                     }
