@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import type { ProblemMark, RepoSettings, TourStatus } from '../shared/api.js';
+import type { ProblemMark, RepoSettings, ReviewPoint, TourStatus } from '../shared/api.js';
 import type { DiffSide, Draft, StoredNewDraft } from '../shared/review.js';
 import { progressHomeIds, TourSchema, type Tour } from '../shared/tour.js';
 
@@ -56,6 +56,15 @@ const MIGRATIONS = [
   `CREATE TABLE repo_settings (
      repo TEXT PRIMARY KEY,
      claude_check INTEGER NOT NULL DEFAULT 0
+   );`,
+  `CREATE TABLE review_points (
+     repo TEXT NOT NULL,
+     pr INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     head_sha TEXT NOT NULL,
+     base_sha TEXT NOT NULL,
+     at TEXT NOT NULL,
+     PRIMARY KEY (repo, pr, kind)
    );`,
 ];
 
@@ -117,6 +126,16 @@ function statusOf(tour: Tour | null): TourStatus {
   };
 }
 
+/** The `baseSha` of a stored tour's JSON, or null when the JSON is not a readable tour. */
+function oldBaseSha(json: string): string | null {
+  try {
+    const { baseSha } = JSON.parse(json) as { baseSha?: unknown };
+    return typeof baseSha === 'string' ? baseSha : null;
+  } catch {
+    return null;
+  }
+}
+
 export class StoreError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -125,10 +144,11 @@ export class StoreError extends Error {
 }
 
 /**
- * Tours, per-home seen marks and review drafts, in SQLite. One tour per
- * `(repo, pr)`; saving a new tour leaves the seen marks and drafts alone so
- * seen marks can be matched to the new tour by content hash. Drafts are local
- * only until the review is submitted.
+ * Tours, per-home seen marks, review drafts and review points, in SQLite. One
+ * tour per `(repo, pr)`; saving a new tour leaves the seen marks and drafts
+ * alone so seen marks can be matched to the new tour by content hash. Drafts
+ * are local only until the review is submitted. Review points mark the head the
+ * user last reviewed: one `review` point and one `tour` point per PR.
  */
 export class Store {
   private readonly db: Database.Database;
@@ -148,21 +168,28 @@ export class Store {
     this.db.close();
   }
 
-  /** Store `tour`, replacing any earlier tour of the same PR. */
+  /**
+   * Store `tour`, replacing any earlier tour of the same PR. When the earlier
+   * tour is on another head, its head and base become the PR's `tour` point; a
+   * tour on the same head (a retry or recheck) leaves the points alone.
+   */
   saveTour(tour: Tour): void {
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO tours (repo, pr, head_sha, source, json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        repoKey(tour.repo),
-        tour.pr,
-        tour.headSha,
-        tour.source,
-        JSON.stringify(tour),
-        tour.createdAt,
-      );
+    const key = repoKey(tour.repo);
+    this.db.transaction(() => {
+      const old = this.db
+        .prepare(`SELECT head_sha, json FROM tours WHERE repo = ? AND pr = ?`)
+        .get(key, tour.pr) as { head_sha: string; json: string } | undefined;
+      if (old && old.head_sha !== tour.headSha) {
+        const baseSha = oldBaseSha(old.json);
+        if (baseSha) this.upsertPoint(key, tour.pr, 'tour', old.head_sha, baseSha);
+      }
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO tours (repo, pr, head_sha, source, json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(key, tour.pr, tour.headSha, tour.source, JSON.stringify(tour), tour.createdAt);
+    })();
   }
 
   getTour(repo: string, pr: number): Tour | null {
@@ -221,6 +248,40 @@ export class Store {
     return progressHomeIds(tour).filter(
       (id) => tour.hashes[id] !== undefined && seen[id] === tour.hashes[id],
     ).length;
+  }
+
+  /** Save the point the user reviewed the PR at, now; it replaces the earlier `review` point. */
+  saveReviewPoint(repo: string, pr: number, point: { headSha: string; baseSha: string }): void {
+    this.upsertPoint(repoKey(repo), pr, 'review', point.headSha, point.baseSha);
+  }
+
+  /** The PR's `review` point if it has one, else its `tour` point, else null. */
+  reviewPoint(repo: string, pr: number): ReviewPoint | null {
+    const row = this.db
+      .prepare(
+        `SELECT kind, head_sha, base_sha, at FROM review_points WHERE repo = ? AND pr = ?
+         ORDER BY CASE kind WHEN 'review' THEN 0 ELSE 1 END LIMIT 1`,
+      )
+      .get(repoKey(repo), pr) as
+      { kind: ReviewPoint['kind']; head_sha: string; base_sha: string; at: string } | undefined;
+    if (!row) return null;
+    return { kind: row.kind, headSha: row.head_sha, baseSha: row.base_sha, at: row.at };
+  }
+
+  private upsertPoint(
+    key: string,
+    pr: number,
+    kind: ReviewPoint['kind'],
+    headSha: string,
+    baseSha: string,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO review_points (repo, pr, kind, head_sha, base_sha, at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (repo, pr, kind) DO UPDATE SET
+           head_sha = excluded.head_sha, base_sha = excluded.base_sha, at = excluded.at`,
+      )
+      .run(key, pr, kind, headSha, baseSha, new Date().toISOString());
   }
 
   /** Mark a possible problem (by its key) as real or not; `null` removes the mark. */

@@ -77,6 +77,18 @@ export type RepoSettings = {
   claudeCheck: boolean;
 };
 
+/**
+ * A point the user reviewed a PR at. `review` is saved when they submit a review in pr-tour;
+ * `tour` is the head of the tour that a tour on a newer head replaced.
+ */
+export type ReviewPoint = {
+  kind: 'review' | 'tour';
+  headSha: string;
+  baseSha: string;
+  /** ISO time. */
+  at: string;
+};
+
 /** What the user said about a possible problem: it is real, or it is not. */
 export type ProblemMark = 'real' | 'not';
 
